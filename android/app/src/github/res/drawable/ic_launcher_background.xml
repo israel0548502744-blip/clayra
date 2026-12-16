@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Clayra icon tile: warm amber at the top to terracotta at the bottom (the test app, not Sculpzy's violet). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="270" android:startColor="#FFFFB347" android:endColor="#FFEF4E2B" />
+</shape>

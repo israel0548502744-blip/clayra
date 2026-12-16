@@ -1,0 +1,4 @@
+<resources>
+    <!-- This branch's github build is Clayra, a separate app from the store app "Sculpzy". -->
+    <string name="app_name">Clayra</string>
+</resources>

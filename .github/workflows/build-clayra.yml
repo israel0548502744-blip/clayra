@@ -1,0 +1,51 @@
+name: Build Clayra APK
+
+# Builds the github flavor (Clayra, com.clayra.app) and publishes the APK as a release of this
+# repository. The build number continues after Sculpzy Lab 124.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download background-removal model (U2-Net-p, 4.6 MB, from rembg)
+        run: curl -fsSL -o android/app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Build APK
+        run: |
+          BUILD=$((124 + GITHUB_RUN_NUMBER))
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          GITHUB_RUN_NUMBER=$BUILD gradle -p android assembleGithubRelease --no-daemon
+          cp android/app/build/outputs/apk/github/release/app-github-release.apk Clayra.apk
+          ls -la Clayra.apk
+
+      - name: Check the APK (package, name, signing key)
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/aapt2" dump badging Clayra.apk | grep -E "^package|application-label:"
+          "$BT/apksigner" verify --print-certs Clayra.apk | grep -i "SHA-256"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf 'Install Clayra.apk on the phone (allow installing from unknown sources).\nThe AI models are downloaded from inside the app.\nBuilt from %s.\n' "${{ github.sha }}" > notes.txt
+          gh release create "clayra-$BUILD" Clayra.apk --target "${{ github.sha }}" --title "Clayra build $BUILD" --notes-file notes.txt

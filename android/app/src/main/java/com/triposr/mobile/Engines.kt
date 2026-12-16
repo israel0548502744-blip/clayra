@@ -1,0 +1,170 @@
+package com.triposr.mobile
+
+import android.content.Context
+import android.graphics.Bitmap
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * The swappable image-to-3D step. Every model in [Generator] (the registry: id, name, license,
+ * pack, family) runs through a [ModelEngine]: TRIPLANE models through [TriplaneModel] (TripoEngine),
+ * DIFFUSION models through [DiffusionModel] (SgEngine). AppState only talks to this interface.
+ */
+
+/** One generation's settings and callbacks, the same for every model. */
+class EngineJob(
+    /** The processor the user picked; null = automatic. */
+    val choice: Backend?,
+    val quality: Quality,
+    val smooth: Boolean,
+    /** (stage, progress within it, status line shown to the user). */
+    val stage: (Stage, Float, String) -> Unit,
+    val cancelled: () -> Boolean,
+    /** Called before a processor is tried, so a native crash can be traced to it. */
+    val onAttempt: (Backend) -> Unit,
+)
+
+/** What a model made, and where it actually ran. */
+class EngineResult(val mesh: Mesh, val timings: Map<Stage, Double>, val backend: Backend, val quality: String)
+
+interface ModelEngine : AutoCloseable {
+    val model: Generator
+
+    /** Opens what can be opened before the picture is ready (the LOAD stage). Throws a message for the user when it can't. */
+    suspend fun load(job: EngineJob) {}
+
+    /** Image (as prepared for the create screen: framed and cut out) to mesh. */
+    fun generate(job: EngineJob, input: Preview): EngineResult
+
+    override fun close() {}
+}
+
+/** "Download the model first", worded for the model. */
+private fun missingPack(g: Generator) =
+    if (g == Generator.TRIPOSR) tr("צריך להוריד את המודל קודם (מסך הבית)")
+    else tr("צריך להוריד קודם את {0} (הגדרות › מודלים ומעבדים)", g.label)
+
+/**
+ * TripoSR and models exported the same way (Stable Fast 3D). TripoSR uses the app's shared
+ * [TripoEngine] ([shared], which also holds the background remover, sessions kept between runs);
+ * the others open their own, from their pack's config.
+ */
+class TriplaneModel(private val ctx: Context, override val model: Generator, private val shared: (() -> TripoEngine)? = null) : ModelEngine {
+    private var own: TripoEngine? = null
+
+    private fun engine(): TripoEngine = shared?.invoke() ?: own ?: TripoEngine(ctx, TriplaneConfig.read(ctx, model)).also { own = it }
+
+    override suspend fun load(job: EngineJob) {
+        job.stage(Stage.LOAD, 0f, Stage.LOAD.label)
+        if (!model.ready(ctx)) throw IllegalStateException(missingPack(model))
+        val chain = if (model == Generator.TRIPOSR) {
+            if (job.choice == null && !Capabilities.probed(ctx)) {
+                Capabilities.probe(ctx) { job.stage(Stage.LOAD, 0.2f, it) }
+            }
+            Capabilities.chain(ctx, job.choice)
+        } else {
+            // The processor test ran TripoSR's graphs; this model's NPU graphs are its own pack's.
+            val r = Capabilities.results(ctx)
+            val choice = job.choice
+            val npu = engine().cfg.npu(ctx) != null && Capabilities.isSnapdragon() && !AppState.crashedBefore(Backend.NPU)
+            if (choice != null) listOf(choice, Backend.CPU).distinct()
+            else ((if (npu) listOf(Backend.NPU) else emptyList()) +
+                Backend.entries.filter { it != Backend.NPU && r[it]?.support == Support.OK } + Backend.CPU).distinct()
+        }
+        CrashLog.log("Backend chain: ${chain} (${Capabilities.describe(ctx)})")
+        engine().load(chain, onStatus = { job.stage(Stage.LOAD, 0.5f, it) }, onAttempt = job.onAttempt)
+    }
+
+    override fun generate(job: EngineJob, input: Preview): EngineResult {
+        val eng = engine()
+        val cfg = eng.cfg
+        // Texture baking costs one decoder pass per texel: 4M texels on NPU/GPU, 1M on the CPU.
+        val textureSize = when {
+            !Settings.bakeTexture(ctx) -> 0
+            eng.encoderBackend == Backend.CPU -> 1024
+            else -> 2048
+        }
+        val smoothIterations = Settings.smoothStrength(ctx)
+        val density = cfg.densityThreshold ?: Settings.densityThreshold(ctx)
+        CrashLog.log("Advanced: smooth=${smoothIterations} density=${density}")
+        val frame = input.framed.let { f ->
+            if (f.width == cfg.imageSize && f.height == cfg.imageSize) f else Bitmap.createScaledBitmap(f, cfg.imageSize, cfg.imageSize, true)
+        }
+        val chw = Preprocess.toChw(frame)
+        val mean = cfg.mean; val std = cfg.std
+        if (mean != null && std != null && mean.size >= 3 && std.size >= 3) {
+            val plane = cfg.imageSize * cfg.imageSize
+            for (ch in 0 until 3) for (i in 0 until plane) chw[ch * plane + i] = (chw[ch * plane + i] - mean[ch]) / std[ch]
+        }
+        val out = eng.reconstruct(chw, job.quality.resolution, job.smooth, textureSize,
+            smoothIterations, density,
+            progress = { s, p -> job.stage(s, p, s.label) },
+            cancelled = job.cancelled)
+        return EngineResult(out.mesh, out.timings, eng.encoderBackend, job.quality.label)
+    }
+
+    override fun close() {
+        own?.close()
+        own = null
+    }
+}
+
+/** TripoSG and models built the same way (Hunyuan3D-2mini), on the NPU. Opens its graphs per run. */
+class DiffusionModel(private val ctx: Context, override val model: Generator) : ModelEngine {
+    override suspend fun load(job: EngineJob) {
+        // TripoSG is only offered once installed (Settings.generator); the others say what is missing.
+        if (model != Generator.TRIPOSG && !model.ready(ctx)) throw IllegalStateException(missingPack(model))
+    }
+
+    override fun generate(job: EngineJob, input: Preview): EngineResult {
+        val cut = input.cut ?: throw IllegalStateException("no cut-out")
+        val tripoSG = model == Generator.TRIPOSG
+        return SgEngine(ctx, model).use { sg ->
+            val steps = if (tripoSG) Settings.sgSteps(ctx) else sg.config.defaultSteps
+            val smart = tripoSG && Settings.sgGuidanceInterval(ctx)
+            val out = sg.generate(cut, steps, seed = 0L, smoothIterations = if (job.smooth) Settings.smoothStrength(ctx) else 0,
+                guidanceInterval = smart, texture = Settings.bakeTexture(ctx),
+                progress = { s, p -> job.stage(s, p, s.label) }, cancelled = job.cancelled)
+            val quality = if (tripoSG) tr("TripoSG · {0} צעדים", steps) + (if (smart) tr(" · הכוונה חכמה") else "")
+                else tr("{0} · {1} צעדים", model.label, steps)
+            EngineResult(out.mesh, out.timings, Backend.NPU, quality)
+        }
+    }
+}
+
+object Engines {
+    private const val RUNS = 12
+
+    /** A [ModelEngine] for [g]. TripoSR runs on [shared] (the app's TripoEngine). */
+    fun create(ctx: Context, g: Generator, shared: () -> TripoEngine): ModelEngine = when {
+        g == Generator.TRIPOSR -> TriplaneModel(ctx, g, shared)
+        g.family == Family.TRIPLANE -> TriplaneModel(ctx, g)
+        else -> DiffusionModel(ctx, g)
+    }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("engine_runs", Context.MODE_PRIVATE)
+
+    /**
+     * One line per finished (or failed) generation, for the report and the model comparison:
+     * engine id, the processor that actually ran, total and per-stage seconds, triangles.
+     */
+    fun record(ctx: Context, g: Generator, backend: Backend?, timings: Map<String, Double>, seconds: Double,
+               triangles: Int, quality: String, error: String? = null): String {
+        val stages = timings.entries.joinToString(" ") { "%s=%.2f".format(Locale.US, it.key, it.value) }
+        val line = "%s engine=%s backend=%s total=%.1fs %s tri=%d quality=%s%s".format(Locale.US,
+            SimpleDateFormat("dd.MM HH:mm", Locale.US).format(Date()), g.id, backend?.short ?: "-", seconds, stages,
+            triangles, quality, if (error != null) " FAILED: ${error.take(160)}" else "")
+        CrashLog.log("ENGINE RUN ${line}")
+        val old = prefs(ctx).getString("runs", "").orEmpty().lines().filter { it.isNotBlank() }
+        prefs(ctx).edit().putString("runs", (old + line).takeLast(RUNS).joinToString("\n")).apply()
+        return line
+    }
+
+    /** The last generations, oldest first. */
+    fun recentRuns(ctx: Context): List<String> = prefs(ctx).getString("runs", "").orEmpty().lines().filter { it.isNotBlank() }
+
+    fun describe(ctx: Context) = Generator.entries.joinToString(", ") { g ->
+        "${g.id}=${when { g.ready(ctx) -> "ready"; g.offered(ctx) -> "missing"; else -> "n/a" }}"
+    }
+}

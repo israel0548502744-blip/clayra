@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Clayra mark for the in-app logo. It paints its own amber-to-terracotta tile over the whole square
+     (the Logo composable clips it to its rounded shape), then the shaded clay pebble and sparkle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="176dp" android:height="176dp"
+    android:viewportWidth="176" android:viewportHeight="176">
+    <path android:pathData="M0,0 L176,0 L176,176 L0,176 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="176"
+                android:startColor="#FFFFB347" android:endColor="#FFEF4E2B" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="1" android:pathData="M63.03,57.4 L102.35,52.04 L104.07,74.32 L74.95,76.14 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.86" android:pathData="M106.11,53.95 L127.63,70.85 L107.65,73.93 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.8" android:pathData="M130.52,74.05 L135.88,106.2 L98.45,106.2 L107.38,77.61 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.7" android:pathData="M134.3,109.8 L116.07,133 L99.5,109.8 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.76" android:pathData="M112.8,134.62 L73.42,139.99 L66.28,106.1 L94.99,109.69 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.76" android:pathData="M69.27,137.77 L45.05,120.01 L62.81,107.09 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.88" android:pathData="M43.46,116.71 L39.98,83.59 L71.26,80.12 L62.51,102.86 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.96" android:pathData="M42.29,79.71 L59.79,59.03 L70.93,76.53 Z" />
+    <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.92" android:pathData="M75.27,79.72 L103.5,77.96 L94.73,106.03 L66.51,102.5 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M130,37.8 Q132.3,46.7 141.2,49 Q132.3,51.3 130,60.2 Q127.7,51.3 118.8,49 Q127.7,46.7 130,37.8 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M142.4,74 a3.6,3.6 0 1,0 7.2,0 a3.6,3.6 0 1,0 -7.2,0 Z" />
+</vector>

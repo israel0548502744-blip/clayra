@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Sculpzy mark alone, for the in-app logo (the tile behind it is drawn in Compose). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="176dp" android:height="176dp"
+    android:viewportWidth="176" android:viewportHeight="176">
+    <group>
+    <!-- the whole cube, faint: shows the corner that was carved away -->
+        <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.16" android:pathData="M88,40 L132,64 L132,112 L88,136 L44,112 L44,64 Z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M88,40 L132,64 L88,88 L44,64 Z" />
+        <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.72" android:pathData="M44,64 L88,88 L88,136 L44,112 Z" />
+        <!-- right face with a scoop carved out of its corner -->
+        <path android:fillColor="#FFFFFFFF" android:fillAlpha="0.45" android:pathData="M132,64 L132,92 C122,92 114,98 112,106 L88,120 L88,88 Z" />
+        <!-- sparkle -->
+        <path android:fillColor="#FFFFFFFF" android:pathData="M138,102 l4,10 l10,4 l-10,4 l-4,10 l-4,-10 l-10,-4 l10,-4 Z" />
+    </group>
+</vector>

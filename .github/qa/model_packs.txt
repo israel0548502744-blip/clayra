@@ -1,0 +1,10 @@
+# Model packs the emulator stress test may download, per engine id (the app's intent extra "model").
+# The emulator is x86_64 with no Qualcomm NPU, so only packs that run on the CPU count.
+# Columns: engine id | release tag in makeo3d-public, or "-" | the pack's files (comma list, "*" = all)
+#          or, after "-", why the engine is skipped in CI.
+# pick_models.sh skips an engine when its tag is "-", the release or a file is missing, or the
+# pack is bigger than MAX_PACK_MB. Set the tag here once a CPU pack for an engine is published.
+triposr       models-v1  triposr_encoder.onnx,triposr_decoder.onnx
+triposg       -          only an NPU pack exists (context binaries compiled for sm8750); nothing to run on x86
+hunyuan_mini  -          no model pack published in makeo3d-public yet
+sf3d          -          no model pack published in makeo3d-public yet

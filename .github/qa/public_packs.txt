@@ -1,0 +1,9 @@
+# Model packs copied from this repo's releases to makeo3d-public, where the app downloads them.
+# One release tag per line. Every asset is copied (license files included); assets already there
+# with the same size are skipped. Edit this file (or re-run the workflow) to copy again.
+# hunyuan-mini-v1: Tencent Hunyuan 3D 2.0 Community License, public copy approved by the owner on 2026-12-15.
+hunyuan-mini-v1 hn_dit,hn_config,hn_vae,hn_ref_
+# 2026-12-16: copy again after the last parts were converted
+# 2026-12-16: time embedding fix, the denoiser parts, config, decoder and reference were rebuilt
+# sf3d-v1: Stability AI Community License (LICENSE and NOTICE in the pack), real weights, all 12 graphs compiled for SM8750 (run 49918122028). Public copy under the owner's "copy all the models" approval of 2026-12-15.
+sf3d-v1
