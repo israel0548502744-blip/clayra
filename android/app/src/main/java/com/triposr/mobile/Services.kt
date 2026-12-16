@@ -160,7 +160,7 @@ enum class Generator(
         Family.DIFFUSION, "Tencent Hunyuan 3D 2.0 Community License", true,
         listOf(Stage.SEGMENT, Stage.ENCODE, Stage.DENOISE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE)),
     SF3D("sf3d", "Stable Fast 3D", "ניסיוני: מהיר, עם צבעים, של Stability AI", Family.TRIPLANE,
-        "Stability AI Community License", true,
+        "Stability AI Community License · Powered by Stability AI", true,
         listOf(Stage.LOAD, Stage.SEGMENT, Stage.ENCODE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE));
 
     val hint: String get() = tr(hintHe)

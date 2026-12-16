@@ -88,7 +88,7 @@ private fun EngineRow(g: Generator, selected: Boolean, onSelect: () -> Unit) {
         looked = true
     }
     val ready = status is ModelStore.Status.Ready
-    // Published nowhere yet: the weights themselves are still missing (Stable Fast 3D waits for its license on Hugging Face).
+    // Published nowhere yet: no release of this model's pack was found.
     val noWeights = blocked == null && !ready && status !is ModelStore.Status.Downloading && looked && !lookFailed && size == null
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(C.veil(0x14))
@@ -112,8 +112,7 @@ private fun EngineRow(g: Generator, selected: Boolean, onSelect: () -> Unit) {
                 ?: if (lookFailed) tr("לא מותקן · אין חיבור לבדוק את הגודל") else tr("לא מותקן")
         }
         if (!noWeights) Text(state, color = if (status is ModelStore.Status.Failed) C.Red else C.Faint, fontSize = 12.sp)
-        if (noWeights) Notice(if (g == Generator.SF3D) tr("עוד לא השגנו את המשקלים של המודל הזה. הם יגיעו אחרי שנאשר את הרישיון שלו ב־Hugging Face.")
-            else tr("עוד לא השגנו את המשקלים של המודל הזה לטלפון הזה."))
+        if (noWeights) Notice(tr("עוד לא השגנו את המשקלים של המודל הזה לטלפון הזה."))
         else if (blocked != null && !ready) Notice(blocked)
         when {
             noWeights || (blocked != null && !ready) -> {}
