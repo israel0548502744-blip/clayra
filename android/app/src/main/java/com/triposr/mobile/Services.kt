@@ -14,12 +14,14 @@ import java.net.URL
 
 /** Public repository with only what the app downloads (models, updates, config); the code is private. */
 private const val REPO = "israel0548502744-blip/makeo3d-public"
+/** Clayra's own public repo: also holds model packs that are not in [REPO] yet (Stable Fast 3D). */
+private const val CLAYRA_REPO = "israel0548502744-blip/clayra"
 
 /** The name the user sees: the store app is Sculpzy, the separate github (LAB) app is Clayra. */
 val APP_NAME: String get() = if (BuildConfig.LAB) "Clayra" else "Sculpzy"
 
-private suspend fun githubJson(path: String): JSONObject = withContext(Dispatchers.IO) {
-    val conn = URL("https://api.github.com/repos/${REPO}/${path}").openConnection() as HttpURLConnection
+private suspend fun githubJson(path: String, repo: String = REPO): JSONObject = withContext(Dispatchers.IO) {
+    val conn = URL("https://api.github.com/repos/${repo}/${path}").openConnection() as HttpURLConnection
     conn.setRequestProperty("Accept", "application/vnd.github+json")
     conn.connectTimeout = 15000
     conn.readTimeout = 15000
@@ -218,7 +220,12 @@ class Pack(val key: String, val title: String, val tag: String = ModelStore.RELE
             * the release's assets when the download starts; the list is kept with the pack (ModelStore).
             */
            val match: ((String) -> Boolean)? = null,
+           /** Public repos whose release [tag] may hold the pack, tried in order (the first that has it wins). */
+           val repos: List<String> = listOf(REPO),
            private val fixed: () -> List<String>) {
+    /** The repo the pack's release was last found in (for [ModelStore.links]). */
+    @Volatile var home: String = repos.first()
+
     /** A [match] pack's files as listed when its download started; null until read back. */
     @Volatile var listed: List<String>? = null
 
@@ -266,7 +273,8 @@ object ModelStore {
         match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn")(n) || n.startsWith("hunyuan_")) }) { emptyList() }
     /** Stable Fast 3D runs only from its NPU graphs: the float ONNX files in the release are left out. */
     val SF3D = Pack("sf3d", tr("Stable Fast 3D — ניסיוני"), "sf3d-v1",
-        match = { n -> prefixed("sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") }) { emptyList() }
+        match = { n -> prefixed("sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") },
+        repos = listOf(REPO, CLAYRA_REPO)) { emptyList() }
 
     sealed interface Status {
         data object Missing : Status
@@ -329,7 +337,7 @@ object ModelStore {
 
     /** Total size of the pack in the release, or null if the release doesn't have all its files. */
     suspend fun availableSize(pack: Pack): Long? {
-        val assets = runCatching { githubJson("releases/tags/${pack.tag}").assets().associateBy { it.name } }
+        val assets = runCatching { release(pack).assets().associateBy { it.name } }
             // Experimental packs may not be published yet: that is not a problem worth reporting.
             .onFailure { if (it !is kotlinx.coroutines.CancellationException && pack.match == null) Health.report(tr("הורדת מודלים"), tr("{0}: לא הצלחתי לקרוא את רשימת הקבצים: {1}", pack.title, it), Health.Level.WARNING) }
             .getOrThrow()
@@ -353,7 +361,7 @@ object ModelStore {
      */
     suspend fun startDownload(ctx: Context, pack: Pack = MAIN, mobile: Boolean = !Settings.wifiOnly(ctx)) {
         CrashLog.log("Download start: ${pack.key} (${pack.tag}), mobile data ${if (mobile) "allowed" else "no"}")
-        val assets = try { githubJson("releases/tags/${pack.tag}").assets().associateBy { it.name } }
+        val assets = try { release(pack).assets().associateBy { it.name } }
             catch (e: java.io.IOException) { throw UserError(tr("אין חיבור לאינטרנט. התחבר ונסה שוב.")) }
         known(ctx, pack)
         val listed = matching(pack, assets.keys)
@@ -449,7 +457,22 @@ object ModelStore {
     }
 
     /** Direct links of the pack's files, for downloading them with another app. */
-    fun links(pack: Pack) = pack.files().map { "https://github.com/${REPO}/releases/download/${pack.tag}/${it}" }
+    fun links(pack: Pack) = pack.files().map { "https://github.com/${pack.home}/releases/download/${pack.tag}/${it}" }
+
+    /** The pack's release from the first of its repos that has it. A network error is thrown at once. */
+    private suspend fun release(pack: Pack): JSONObject {
+        var last: Exception? = null
+        for (repo in pack.repos) {
+            try {
+                return githubJson("releases/tags/${pack.tag}", repo).also { pack.home = repo }
+            } catch (e: java.io.IOException) {
+                throw e
+            } catch (e: IllegalStateException) {
+                last = e
+            }
+        }
+        throw last ?: IllegalStateException("no repo for ${pack.tag}")
+    }
 
     /**
      * Installs a pack from files the user downloaded themselves (e.g. with a download manager
@@ -457,7 +480,7 @@ object ModelStore {
      * Returns the names that are missing or wrong; empty means the pack is ready.
      */
     suspend fun importFrom(ctx: Context, pack: Pack, tree: Uri, progress: (String) -> Unit): List<String> = withContext(Dispatchers.IO) {
-        val expected = runCatching { githubJson("releases/tags/${pack.tag}").assets().associate { it.name to it.size } }.getOrNull()
+        val expected = runCatching { release(pack).assets().associate { it.name to it.size } }.getOrNull()
         val cr = ctx.contentResolver
         val treeDoc = android.provider.DocumentsContract.getTreeDocumentId(tree)
         val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc)
