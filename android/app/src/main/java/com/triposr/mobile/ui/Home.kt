@@ -140,21 +140,20 @@ fun HomeScreen() {
 
 /**
  * The lab app's way to its models: a tile per model is on the models screen, one tap away, and
- * this card says which one "create" uses (or that none is installed yet).
+ * this card opens it (and says so when no model is installed yet).
  */
 @Composable
 private fun LabModelsCard() {
     val ctx = LocalContext.current
     val installed = remember(AppState.screen) { com.triposr.mobile.Generator.available(ctx) }
-    val current = remember(AppState.screen) { com.triposr.mobile.Settings.generator(ctx) }
     Row(Modifier.fillMaxWidth().glass().pressable { AppState.navigateRoot(Screen.More); AppState.navigate(Screen.Models) }.padding(16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.Memory, null, tint = C.Violet, modifier = Modifier.size(26.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(tr("המודלים ({0})", com.triposr.mobile.Generator.entries.count { it.inThisApp }), color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text(if (installed.isEmpty()) tr("עוד לא הורדת מודל. לחץ כאן כדי לבחור ולהוריד.")
-                else tr("יוצר עם {0}. לחץ כדי להחליף או להוריד עוד.", current.label), color = C.Sub, fontSize = 12.sp)
+            // The model is picked on the create screen now, so only a missing model needs a line here.
+            if (installed.isEmpty()) Text(tr("עוד לא הורדת מודל. לחץ כאן כדי לבחור ולהוריד."), color = C.Sub, fontSize = 12.sp)
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = C.Sub)
     }
