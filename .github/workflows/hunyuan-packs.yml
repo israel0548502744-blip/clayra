@@ -1,4 +1,5 @@
 name: Hunyuan3D-2mini NPU packs for more Snapdragon chips
+# Run: push to packs-hunyuan.
 
 # Builds Clayra's Hunyuan3D-2mini pack (engine "hunyuan_mini") for more phones and publishes it
 # as this repository's release $PACK_TAG, complete on its own:
