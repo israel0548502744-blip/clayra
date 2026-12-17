@@ -240,10 +240,10 @@ fun ResultScreen() {
         if (editor != null) TopBar(tr("עריכה במגע"), onBack = { leaveClean() }) {
             val n = edits  // read, so the two arrows follow every stroke
             CircleIcon(Icons.AutoMirrored.Rounded.Undo, tr("בטל פעולה"), tint = if (n >= 0 && editor.canUndo) C.Text else C.Faint) {
-                if (editor.undo()) { view?.refreshEdit(); edits++ }
+                view?.runEdit({ it.undo() }) { edits++ }
             }
             CircleIcon(Icons.AutoMirrored.Rounded.Redo, tr("בצע שוב"), tint = if (editor.canRedo) C.Text else C.Faint) {
-                if (editor.redo()) { view?.refreshEdit(); edits++ }
+                view?.runEdit({ it.redo() }) { edits++ }
             }
             CircleIcon(Icons.Rounded.Check, tr("סיום"), tint = C.Green) {
                 if (!editor.changed) leaveClean()
@@ -339,7 +339,7 @@ fun ResultScreen() {
                                 valueRange = 0.5f..2f, onValueChangeFinished = {
                                     val k = FloatArray(3) { 1f }.also { it[axis] = stretch[axis] / applied[axis] }
                                     applied = applied.copyOf().also { it[axis] = stretch[axis] }
-                                    editor.scale(k[0], k[1], k[2]); view?.refreshEdit(); edits++
+                                    view?.runEdit({ it.scale(k[0], k[1], k[2]) }) { edits++ }
                                 }, colors = sliderColors())
                         }
                     }
@@ -367,15 +367,20 @@ fun ResultScreen() {
                 }
                 // Whole-model helpers, one tap each.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SoftButton(tr("תיקון אוטומטי"), Modifier.weight(1f), Icons.Rounded.AutoFixHigh) {
-                        val (pieces, holes, spikes) = editor.autoFix()
-                        view?.refreshEdit(); edits++
-                        Actions.toast(ctx, if (pieces + holes + spikes == 0) tr("הדגם תקין, לא היה מה לתקן")
-                            else tr("תוקן: {0} חתיכות מנותקות, {1} חורים, {2} קוצים", pieces, holes, spikes))
+                    SoftButton(if (busy) tr("מתקן…") else tr("תיקון אוטומטי"), Modifier.weight(1f), Icons.Rounded.AutoFixHigh, enabled = !busy) {
+                        busy = true
+                        var r = Triple(0, 0, 0)
+                        view?.runEdit({ r = it.autoFix() }) { ok ->
+                            busy = false; edits++
+                            val (pieces, holes, spikes) = r
+                            Actions.toast(ctx, if (!ok) tr("התיקון נכשל. בטל פעולה ונסה שוב.")
+                                else if (pieces + holes + spikes == 0) tr("הדגם תקין, לא היה מה לתקן")
+                                else tr("תוקן: {0} חתיכות מנותקות, {1} חורים, {2} קוצים", pieces, holes, spikes))
+                        } ?: run { busy = false }
                     }
-                    SoftButton(tr("החלק הכול"), Modifier.weight(1f), Icons.Rounded.Waves) {
-                        editor.smoothAll()
-                        view?.refreshEdit(); edits++
+                    SoftButton(tr("החלק הכול"), Modifier.weight(1f), Icons.Rounded.Waves, enabled = !busy) {
+                        busy = true
+                        view?.runEdit({ it.smoothAll() }) { busy = false; edits++ } ?: run { busy = false }
                     }
                 }
             }

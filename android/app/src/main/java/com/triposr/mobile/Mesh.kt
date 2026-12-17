@@ -254,8 +254,8 @@ object SurfaceNets {
 }
 
 /** Growable primitive arrays (avoid boxing millions of values). */
-class FloatList {
-    private var data = FloatArray(1 shl 16)
+class FloatList(capacity: Int = 256) {
+    private var data = FloatArray(maxOf(capacity, 16))
     var size = 0; private set
     fun add(x: Float) { if (size == data.size) data = data.copyOf(size * 2); data[size++] = x }
     operator fun get(i: Int) = data[i]
@@ -263,10 +263,11 @@ class FloatList {
     fun toArray() = data.copyOf(size)
 }
 
-class IntList {
-    private var data = IntArray(1 shl 16)
+class IntList(capacity: Int = 256) {
+    private var data = IntArray(maxOf(capacity, 16))
     var size = 0; private set
     fun add(x: Int) { if (size == data.size) data = data.copyOf(size * 2); data[size++] = x }
+    fun clear() { size = 0 }
     fun toArray() = data.copyOf(size)
 }
 

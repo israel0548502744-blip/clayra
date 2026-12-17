@@ -13,6 +13,11 @@ import javax.microedition.khronos.opengles.GL10
 
 /** OpenGL ES 3 viewer: drag to rotate, pinch to zoom, two fingers to pan. */
 class MeshView(context: Context) : GLSurfaceView(context) {
+    private companion object {
+        /** One worker for every viewer, so an old viewer leaves no idle thread behind. */
+        val work: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "mesh-edit").apply { isDaemon = true } }
+    }
     private val renderer = MeshRenderer()
     private var lastX = 0f
     private var lastY = 0f
@@ -50,7 +55,7 @@ class MeshView(context: Context) : GLSurfaceView(context) {
     // ---- touch-up (see MeshEditor): one finger rubs, two fingers move and zoom
     /** STRETCH is a panel of sliders: the finger turns the model meanwhile, like ROTATE. */
     enum class Tool { ROTATE, ERASE, SMOOTH, RAISE, SINK, FLATTEN, PULL, STRETCH }
-    var editor: MeshEditor? = null; private set
+    @Volatile var editor: MeshEditor? = null; private set
     var tool = Tool.ROTATE
     /** Brush radius in view pixels. */
     var brushPx = 60f
@@ -90,14 +95,35 @@ class MeshView(context: Context) : GLSurfaceView(context) {
         requestRender()
     }
 
-    /** Shows the editor's state: after undo or removing loose pieces. */
-    fun refreshEdit() {
-        val e = editor ?: return
-        val n = e.normals()
-        val p = e.positions; val c = e.colors; val i = e.indices
-        queueEvent { renderer.update(p, n, i, c) }
-        requestRender()
+    /**
+     * Heavy editor work (closing an erase, auto-fix, smoothing everything, fresh normals) runs here,
+     * one job at a time, so the screen never waits on it. Clayra 134 ran out of memory closing a
+     * stroke on the UI thread; the editor's methods are synchronized, so a dab that comes while a
+     * job runs simply waits its turn. Runs [job], shows the new state, then calls [done] on the UI thread.
+     */
+    fun runEdit(job: (MeshEditor) -> Unit = {}, done: ((ok: Boolean) -> Unit)? = null) {
+        val e = editor ?: run { done?.invoke(false); return }
+        work.execute {
+            var ok = true
+            try {
+                job(e)
+                val n = e.normals()
+                val p = e.positions; val c = e.colors; val i = e.indices
+                // Not if the touch-up was left meanwhile: the plain model is on show again.
+                if (editor === e) queueEvent { if (editor === e) renderer.update(p, n, i, c) }
+            } catch (t: Throwable) {
+                ok = false
+                CrashLog.error("edit", t)
+            }
+            post {
+                requestRender()
+                done?.invoke(ok)
+            }
+        }
     }
+
+    /** Shows the editor's state: after undo or removing loose pieces. */
+    fun refreshEdit() = runEdit()
 
     private fun push(e: MeshEditor, positions: Boolean) {
         if (positions) positionsDirty = true
@@ -167,9 +193,9 @@ class MeshView(context: Context) : GLSurfaceView(context) {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 // A tap without a move is one dab; a touch that became two fingers is none.
                 if (!multi && !beside && !stroked && tool != Tool.PULL && ev.actionMasked == MotionEvent.ACTION_UP) dab(e, ev.x, ev.y)
-                e.endStroke()
                 onBrush?.invoke(0f, 0f, false)
-                if (stroked) { refreshEdit(); onStroke?.invoke() }
+                if (stroked) runEdit({ it.endStroke() }) { onStroke?.invoke() }
+                else work.execute { e.endStroke() }
             }
         }
         return !multi && !beside
