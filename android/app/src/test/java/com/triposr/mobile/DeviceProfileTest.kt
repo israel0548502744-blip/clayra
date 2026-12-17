@@ -83,11 +83,22 @@ class DeviceProfileTest {
     }
 
     @Test fun snapdragonWithoutAPackSaysSo() {
-        for (p in listOf(s24Snap, s23, s26)) for (spec in ModelSpecs.LAB) {
-            val plan = p.plan(spec)
-            assertFalse(plan.offered); assertEquals(Block.NO_PACK, plan.block)
-            assertTrue(plan.reason!!, plan.reason!!.contains(p.soc!!.name) && plan.reason!!.contains("Snapdragon 8 Elite (למשל Galaxy S25)"))
-            assertNull(p.packChip(spec.id))
+        val s = s26.plan(sf)
+        assertFalse(s.offered); assertEquals(Block.NO_PACK, s.block)
+        assertTrue(s.reason!!, s.reason!!.contains(s26.soc!!.name))
+        assertTrue(s.reason!!, s.reason!!.contains("Snapdragon 8 Elite") && s.reason!!.contains("Snapdragon 8 Gen 3") && s.reason!!.contains("Snapdragon 8 Gen 2"))
+        assertNull(s26.packChip("sf3d"))
+    }
+
+    @Test fun stableFast3dRunsOn8Gen3And8Gen2() {
+        assertTrue(s24Snap.plan(sf).offered); assertEquals("sm8650", s24Snap.packChip("sf3d"))
+        assertTrue(s23.plan(sf).offered); assertEquals("sm8550", s23.packChip("sf3d"))
+    }
+
+    @Test fun hunyuanRunsOnEveryNpuWithAPack() {
+        for ((p, chip) in listOf(s24Snap to "sm8650", s23 to "sm8550", s26 to "sm8850")) {
+            val plan = p.plan(hn)
+            assertTrue("${p.info.model}: ${plan.reason}", plan.offered); assertEquals(chip, p.packChip("hunyuan_mini"))
         }
     }
 
@@ -117,11 +128,10 @@ class DeviceProfileTest {
     }
 
     @Test fun anAddedPackOpensTheModelOnThatChip() {
-        val future = NpuPacks.BY_MODEL + ("sf3d" to setOf("sm8750", "sm8650"))
-        val s24 = DeviceProfile(s24Snap.info, future)
-        assertTrue(s24.plan(sf).offered); assertEquals("sm8650", s24.packChip("sf3d"))
-        assertFalse("Hunyuan still has no sm8650 pack", s24.plan(hn).offered)
-        assertTrue(DeviceProfile(s23.info, future).plan(sf).reason!!.contains("Snapdragon 8 Gen 3"))
+        val future = NpuPacks.BY_MODEL + ("sf3d" to setOf("sm8750", "sm8650", "sm8550", "sm8850"))
+        val s26f = DeviceProfile(s26.info, future)
+        assertTrue(s26f.plan(sf).offered); assertEquals("sm8850", s26f.packChip("sf3d"))
+        assertFalse(s26.plan(sf).offered)
     }
 
     // ---------------------------------------------------------------- start checks

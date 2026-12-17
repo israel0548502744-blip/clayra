@@ -283,7 +283,9 @@ object ModelStore {
     /** Hunyuan's graphs are named "hn_…" (export_hunyuan_mini.py); its license files "hunyuan_…" go with them.
      *  The CPU reference outputs ("hn_ref_…") stay in the release. */
     val HUNYUAN_MINI = Pack("hunyuan_mini", tr("Hunyuan3D-2mini — ניסיוני"), "hunyuan-mini-v1",
-        match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_mini")(n) || n.startsWith("hunyuan_")) }) { emptyList() }
+        match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_mini")(n) || n.startsWith("hunyuan_")) },
+        // Clayra's own release first: it has the graphs for more chips (the SM8750 files are the same).
+        repos = listOf(CLAYRA_REPO, REPO)) { emptyList() }
     /** Stable Fast 3D runs only from its NPU graphs: the float ONNX files in the release are left out. */
     val SF3D = Pack("sf3d", tr("Stable Fast 3D — ניסיוני"), "sf3d-v1",
         match = { n -> prefixed("sf3d", "sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") },
@@ -430,7 +432,8 @@ object ModelStore {
             val req = DownloadManager.Request(Uri.parse(asset.url))
                 .setTitle(pack.title)
                 .setDescription(name)
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                // One file of a pack per download: a notice that stays after each one piled up dozens.
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                 .setDestinationInExternalFilesDir(ctx, "models", name)
                 .setAllowedOverMetered(mobile)
             edit.putLong("size_${name}", asset.size).putLong("id_${name}", dm.enqueue(req))

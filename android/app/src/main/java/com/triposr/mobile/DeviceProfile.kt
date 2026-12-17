@@ -87,8 +87,8 @@ object NpuPacks {
     val BY_MODEL: Map<String, Set<String>> = mapOf(
         "triposr" to setOf("sm8750"),
         "triposg" to setOf("sm8750"),
-        "hunyuan_mini" to setOf("sm8750"),
-        "sf3d" to setOf("sm8750"),
+        "hunyuan_mini" to setOf("sm8750", "sm8850", "sm8650", "sm8550"),
+        "sf3d" to setOf("sm8750", "sm8650", "sm8550"),
     )
 
     fun chips(modelId: String): Set<String> = BY_MODEL[modelId].orEmpty()
