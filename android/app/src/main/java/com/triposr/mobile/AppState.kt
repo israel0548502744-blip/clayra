@@ -364,7 +364,8 @@ object AppState {
         if (runningJob?.isActive == true) return
         cancelRequested = false
         val generator = model ?: Settings.generator(app)
-        job = JobState(backend = if (generator.npuOnly) Backend.NPU else choice ?: Capabilities.best(app),
+        // The lab app's models run on the NPU; the processor test (TripoSR's graphs) never runs there, so its guess would say CPU.
+        job = JobState(backend = if (generator.npuOnly || BuildConfig.LAB) Backend.NPU else choice ?: Capabilities.best(app),
             status = tr("מתחיל..."), plan = generator.stages)
         navigate(Screen.Processing)
         ProcessingService.start(app)

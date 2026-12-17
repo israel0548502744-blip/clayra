@@ -196,7 +196,8 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
      * [onAttempt] is called before each try, so a native crash can be traced to the backend.
      */
     fun load(chain: List<Backend>, onStatus: (String) -> Unit, onAttempt: (Backend) -> Unit) {
-        if (backend == chain.first() && decoder != null) return
+        // Already open from the last run: still report where it runs, or the progress screen keeps its first guess.
+        if (backend == chain.first() && decoder != null) { onAttempt(encoderBackend); return }
         closeSessions()
         var last: Throwable? = null
         for (b in chain) {

@@ -563,19 +563,17 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = C.Violet, modifier = Modifier.size(18.dp))
             }
 
-            // In the lab app each model has its own start button below, so there is no separate model choice here.
-            if (!BuildConfig.LAB && generators.size > 1) Section(Modifier.enter(2), title = tr("מודל")) {
+            if (generators.size > 1) Section(Modifier.enter(2), title = tr("מודל")) {
                 GeneratorCards(generators, generator) { generator = it; Settings.setGenerator(ctx, it) }
                 Text(generator.hint, color = C.Sub, fontSize = 12.sp)
             }
             // Processor and detail apply to the triplane models (TripoSR, Stable Fast 3D); the others run on the NPU.
-            val triplaneShown = if (BuildConfig.LAB) generators.any { it.family == com.triposr.mobile.Family.TRIPLANE }
-                else generator.family == com.triposr.mobile.Family.TRIPLANE
-            if (triplaneShown) {
-                Section(Modifier.enter(2), title = if (BuildConfig.LAB) tr("מעבד (Stable Fast 3D)") else tr("מעבד")) {
+            if (generator.family == com.triposr.mobile.Family.TRIPLANE) {
+                // The lab app's models run only on the NPU (Stable Fast 3D's encoder is NPU graphs only), so no processor choice.
+                if (!BuildConfig.LAB) Section(Modifier.enter(2), title = tr("מעבד")) {
                     BackendPicker(backend) { backend = it; Settings.setBackendChoice(ctx, it) }
                 }
-                Section(Modifier.enter(3), title = if (BuildConfig.LAB) tr("רמת פירוט (Stable Fast 3D)") else tr("רמת פירוט")) {
+                Section(Modifier.enter(3), title = tr("רמת פירוט")) {
                     QualityCards(quality) { quality = it; Settings.setQuality(ctx, it) }
                     Text("${quality.resolution}³ · ${quality.hint}", color = C.Sub, fontSize = 12.sp)
                 }
@@ -592,21 +590,6 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
             Spacer(Modifier.height(4.dp))
         }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-            if (BuildConfig.LAB) {
-                // One button per downloaded model: a tap starts that model at once.
-                if (generators.isEmpty()) Text(tr("קודם צריך להוריד מודל (עוד › מודלים ומעבדים)"), color = C.Amber, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), textAlign = TextAlign.Center)
-                else if (image == null) Text(tr("העלה תמונה ואז בחר מודל"), color = C.Sub, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), textAlign = TextAlign.Center)
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (g in generators) GradientButton(tr("צור עם {0}", g.label), Modifier.fillMaxWidth(), sparkles = true,
-                        enabled = image != null && !AppState.isRunning) {
-                        generator = g; Settings.setGenerator(ctx, g)
-                        AppState.start(backend, quality, removeBg, smooth, model = g)
-                    }
-                }
-                return@Column
-            }
             // Models other than TripoSR are only offered once installed (Settings.generator).
             val modelReady = if (BuildConfig.LAB) generator.ready(ctx) else status is ModelStore.Status.Ready || generator != Generator.TRIPOSR
             if (!modelReady) {
@@ -615,7 +598,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
             }
             GradientButton(tr("צור מודל 3D"), Modifier.fillMaxWidth(), sparkles = true,
                 enabled = image != null && modelReady && !AppState.isRunning) {
-                AppState.start(backend, quality, removeBg, smooth)
+                AppState.start(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
             }
         }
     }
@@ -746,7 +729,7 @@ fun ProcessingScreen() {
                     GradientButton(tr("העתק פרטי שגיאה"), Modifier.fillMaxWidth(), icon = Icons.Rounded.ContentCopy) {
                         Actions.copy(ctx, CrashLog.lastError ?: CrashLog.diagnostics(), tr("פרטי השגיאה"))
                     }
-                    if (job.backend != Backend.CPU) {
+                    if (!BuildConfig.LAB && job.backend != Backend.CPU) {
                         val next = Backend.entries[job.backend.ordinal + 1]
                         SoftButton(tr("נסה שוב עם {0}", next.short), Modifier.fillMaxWidth()) {
                             Settings.setBackendChoice(ctx, next)

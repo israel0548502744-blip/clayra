@@ -105,7 +105,8 @@ fun HomeScreen() {
             CrashCard()
             AppState.notice?.let { NoticeCard(it) { AppState.notice = null } }
             UpdateCard()
-            if (com.triposr.mobile.BuildConfig.LAB) LabModelsCard()
+            // Only while no model is downloaded: after that the model is picked on the create screen.
+            if (com.triposr.mobile.BuildConfig.LAB) { if (com.triposr.mobile.Generator.available(LocalContext.current).isEmpty()) LabModelsCard() }
             else if (status !is ModelStore.Status.Ready) ModelCard(status)
             JobCard()
         }
