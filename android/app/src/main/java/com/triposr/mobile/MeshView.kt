@@ -16,6 +16,8 @@ class MeshView(context: Context) : GLSurfaceView(context) {
     private val renderer = MeshRenderer()
     private var lastX = 0f
     private var lastY = 0f
+    /** A second finger touched during this gesture (pan or pinch). */
+    private var twoFingers = false
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(d: ScaleGestureDetector): Boolean {
             renderer.distance = (renderer.distance / d.scaleFactor).coerceIn(0.6f, 8f)
@@ -203,11 +205,21 @@ class MeshView(context: Context) : GLSurfaceView(context) {
             parent?.requestDisallowInterceptTouchEvent(true)
             return true
         }
-        val x = (0 until e.pointerCount).map { e.getX(it) }.average().toFloat()
-        val y = (0 until e.pointerCount).map { e.getY(it) }.average().toFloat()
+        // The centre of the fingers that stay down: on POINTER_UP the lifted finger is still in the
+        // event, and counting it made the view jump on the next move.
+        val lifting = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+        val down = (0 until e.pointerCount).filter { it != lifting }
+        val x = down.map { e.getX(it) }.average().toFloat()
+        val y = down.map { e.getY(it) }.average().toFloat()
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> { lastX = x; lastY = y }
+            MotionEvent.ACTION_DOWN -> { lastX = x; lastY = y; twoFingers = false }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                lastX = x; lastY = y
+                if (e.actionMasked == MotionEvent.ACTION_POINTER_DOWN) twoFingers = true
+            }
             MotionEvent.ACTION_MOVE -> {
+                // After a pan or pinch, the finger left on the screen turns nothing until all are lifted.
+                if (e.pointerCount == 1 && twoFingers) { lastX = x; lastY = y; return true.also { parent?.requestDisallowInterceptTouchEvent(true) } }
                 if (e.pointerCount == 1) {
                     renderer.yaw += (x - lastX) * 0.4f
                     renderer.pitch = (renderer.pitch + (y - lastY) * 0.4f).coerceIn(-89f, 89f)
