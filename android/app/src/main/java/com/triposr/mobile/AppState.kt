@@ -53,7 +53,12 @@ data class JobState(
     val plan: List<Stage> = Generator.TRIPOSR.stages,
     /** A setting the device profile lowered for this run, shown on the progress screen (lab app). */
     val note: String? = null,
+    /** The model's name, shown with the shape-building step (that step is shared by the diffusion models). */
+    val model: String = "",
 ) {
+    /** What the user sees for [s]: the shape step names the model that runs it. */
+    fun label(s: Stage): String = if (s == Stage.DENOISE && model.isNotEmpty()) tr("בניית הצורה ({0})", model) else s.label
+
     /** 0..1 over the whole pipeline, weighted by how long each stage usually takes. */
     val overall: Float
         get() {
@@ -387,7 +392,7 @@ object AppState {
         cancelRequested = false
         // The lab app's models run on the NPU; the processor test (TripoSR's graphs) never runs there, so its guess would say CPU.
         job = JobState(backend = if (generator.npuOnly || BuildConfig.LAB) Backend.NPU else choice ?: Capabilities.best(app),
-            status = tr("מתחיל..."), plan = generator.stages, note = note)
+            status = tr("מתחיל..."), plan = generator.stages, note = note, model = generator.label)
         navigate(Screen.Processing)
         ProcessingService.start(app)
         CrashLog.log("Job start: generator=${generator} backend=${choice ?: "AUTO"} quality=${quality} removeBg=${removeBackground} smooth=${smooth} " +
@@ -399,7 +404,7 @@ object AppState {
             val jobStart = System.nanoTime()
             try {
                 fun stage(s: Stage, p: Float, status: String = s.label) {
-                    job = job?.copy(stage = s, stageProgress = p, status = status)
+                    job = job?.copy(stage = s, stageProgress = p, status = if (status == s.label) job?.label(s) ?: status else status)
                 }
                 val eng = modelEngine(generator)
                 val ej = EngineJob(choice, quality, smooth,

@@ -774,7 +774,7 @@ fun ProcessingScreen() {
                         s == job.stage && job.error == null -> StepState.ACTIVE
                         else -> StepState.PENDING
                     }
-                    StepRow(s.label, st, if (st == StepState.ACTIVE && s.ordinal >= Stage.DENOISE.ordinal)
+                    StepRow(job.label(s), st, if (st == StepState.ACTIVE && s.ordinal >= Stage.DENOISE.ordinal)
                         "${(job.stageProgress * 100).toInt()}%" else null)
                 }
             }

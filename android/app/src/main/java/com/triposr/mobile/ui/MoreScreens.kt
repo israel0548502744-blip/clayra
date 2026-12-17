@@ -685,7 +685,8 @@ fun ProjectsScreen() {
         TopBar(tr("הפרויקטים שלי"))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((key, label) in listOf("" to tr("הכל"), "fav" to tr("אהבתי"), "sr" to tr("מהיר (TripoSR)"), "sg" to tr("מדויק (TripoSG)"), "craft" to tr("יצירות להדפסה"))) {
+            for ((key, label) in listOf("" to tr("הכל"), "fav" to tr("אהבתי"), "sr" to (if (BuildConfig.LAB) "Stable Fast 3D" else tr("מהיר (TripoSR)")),
+                "sg" to (if (BuildConfig.LAB) "Hunyuan3D-2mini" else tr("מדויק (TripoSG)")), "craft" to tr("יצירות להדפסה"))) {
                 val n = if (key.isEmpty()) AppState.projects.size else AppState.projects.count { if (key == "fav") it.favorite else it.group == key }
                 if (key.isNotEmpty() && key != "fav" && n == 0) continue
                 val on = tab == key
@@ -884,11 +885,18 @@ fun SettingsScreen() {
                 NavRow(Icons.Rounded.Description, tr("רישיונות קוד פתוח"), tr("המודלים והספריות שבאפליקציה")) { AppState.openLegal(2) }
             }
             Section(Modifier.enter(4), title = tr("אודות")) {
+                if (BuildConfig.LAB) {
+                    Text(tr("תמונה לתלת־ממד ויצירות להדפסה, ישירות בטלפון. המודלים (Hunyuan3D-2mini, Stable Fast 3D) רצים מקומית על ") +
+                        tr("מאיץ הבינה המלאכותית (NPU) עם ONNX Runtime ו-Qualcomm QNN, בלי שרת ובלי להעלות תמונות."), color = C.Sub, fontSize = 13.sp)
+                    Text(tr("עובד בטלפונים עם Snapdragon 8 Elite, 8 Gen 3 ו-8 Gen 2. Hunyuan3D-2mini עובד גם ב-Snapdragon 8 Elite Gen 5."),
+                        color = C.Sub, fontSize = 13.sp)
+                } else {
                 Text(tr("תמונה לתלת־ממד ויצירות להדפסה, ישירות בטלפון. המודלים (TripoSR, TripoSG) רצים מקומית עם ") +
                     tr("ONNX Runtime ו-Qualcomm QNN, בלי שרת ובלי להעלות תמונות."), color = C.Sub, fontSize = 13.sp)
                 Text(tr("עובד בכל טלפון אנדרואיד 13 ומעלה. בטלפונים בלי מאיץ בינה מלאכותית (NPU) החישוב רץ על המעבד ") +
                     tr("ולוקח יותר זמן, ובטלפון עם מעט זיכרון מודל כבד עלול להיכשל. TripoSG זמין רק בטלפונים עם ") +
                     "Snapdragon 8 Elite.", color = C.Sub, fontSize = 13.sp)
+                }
                 Text(tr("© 2026 {0}. כל הזכויות שמורות. הקוד, העיצוב, השם והמודלים המומרים שייכים ל-{0}; ", APP_NAME) +
                     tr("רכיבי קוד פתוח שייכים לבעליהם ומופיעים ברישיונות."), color = C.Faint, fontSize = 12.sp)
             }

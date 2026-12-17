@@ -889,5 +889,10 @@
 "רץ בטלפון הזה": "Runs on this phone",
 "הותאם לזיכרון: {0}": "Adjusted for memory: {0}",
 "בדיקת דיוק לשדה המהיר": "Accuracy check for the fast field",
-"Stable Fast 3D: דוגם גם את כל הנקודות ובודק שהמודל יצא זהה בדיוק (שלב השדה איטי פי כמה)": "Stable Fast 3D: also samples every point and checks the model comes out exactly the same (the field step takes several times longer)"
+"Stable Fast 3D: דוגם גם את כל הנקודות ובודק שהמודל יצא זהה בדיוק (שלב השדה איטי פי כמה)": "Stable Fast 3D: also samples every point and checks the model comes out exactly the same (the field step takes several times longer)",
+"בניית הצורה": "Building the shape",
+"בניית הצורה ({0})": "Building the shape ({0})",
+"תמונה לתלת־ממד ויצירות להדפסה, ישירות בטלפון. המודלים (Hunyuan3D-2mini, Stable Fast 3D) רצים מקומית על ": "Picture to 3D and print crafts, right on the phone. The models (Hunyuan3D-2mini, Stable Fast 3D) run locally on ",
+"מאיץ הבינה המלאכותית (NPU) עם ONNX Runtime ו-Qualcomm QNN, בלי שרת ובלי להעלות תמונות.": "the AI accelerator (NPU) with ONNX Runtime and Qualcomm QNN, with no server and no photo uploads.",
+"עובד בטלפונים עם Snapdragon 8 Elite, 8 Gen 3 ו-8 Gen 2. Hunyuan3D-2mini עובד גם ב-Snapdragon 8 Elite Gen 5.": "Works on phones with Snapdragon 8 Elite, 8 Gen 3 and 8 Gen 2. Hunyuan3D-2mini also works on Snapdragon 8 Elite Gen 5."
 }

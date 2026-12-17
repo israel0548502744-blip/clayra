@@ -23,7 +23,7 @@ enum class Stage(val label: String, val weight: Float) {
     LOAD(tr("טעינת המודל"), 0.10f),
     SEGMENT(tr("הסרת רקע"), 0.05f),
     ENCODE(tr("ניתוח התמונה"), 0.20f),
-    DENOISE(tr("בניית הצורה (TripoSG)"), 0.70f),
+    DENOISE(tr("בניית הצורה"), 0.70f),
     FIELD(tr("בניית שדה תלת־ממד"), 0.35f),
     SURFACE(tr("יצירת רשת פוליגונים"), 0.08f),
     COLOR(tr("צביעה והחלקה"), 0.07f),
