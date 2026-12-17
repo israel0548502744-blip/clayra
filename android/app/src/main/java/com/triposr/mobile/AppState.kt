@@ -51,6 +51,8 @@ data class JobState(
     val backend: Backend = Backend.GPU,
     /** Stages this job goes through (they differ per generator). */
     val plan: List<Stage> = Generator.TRIPOSR.stages,
+    /** A setting the device profile lowered for this run, shown on the progress screen (lab app). */
+    val note: String? = null,
 ) {
     /** 0..1 over the whole pipeline, weighted by how long each stage usually takes. */
     val overall: Float
@@ -358,15 +360,34 @@ object AppState {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
     }
 
-    /** Starts a generation with [model], or the model chosen in Settings when null. */
-    fun start(choice: Backend?, quality: Quality, removeBackground: Boolean, smooth: Boolean, model: Generator? = null) {
-        val image = input ?: return
-        if (runningJob?.isActive == true) return
-        cancelRequested = false
+    /**
+     * Starts a generation with [model], or the model chosen in Settings when null. Returns why it
+     * did not start (the lab app's memory and storage check), or null.
+     */
+    fun start(choice: Backend?, requested: Quality, removeBackground: Boolean, smooth: Boolean, model: Generator? = null): String? {
+        val image = input ?: return null
+        if (runningJob?.isActive == true) return null
         val generator = model ?: Settings.generator(app)
+        // The lab app checks RAM, Java heap and storage first (DeviceProfile.startCheck): it refuses instead of
+        // being killed halfway, and lowers the detail level only when the finer grid can't fit the heap.
+        var quality = requested
+        var note: String? = null
+        if (BuildConfig.LAB) DeviceReader.spec(generator)?.let { spec ->
+            val prof = DeviceReader.profile(app, gc = true)
+            val i = prof.info
+            val check = prof.startCheck(spec, requested.resolution, i.availRamMb, i.heapUsedMb, i.freeStorageMb,
+                DeviceReader.largestGraphMb(app, generator))
+            CrashLog.log("Start check ${generator.id}: ok=${check.ok} grid=${check.grid} ${check.notes.joinToString()} ${check.message ?: ""}")
+            if (!check.ok) return check.message ?: tr("אי אפשר להתחיל עכשיו")
+            if (generator.family == Family.TRIPLANE && check.grid != requested.resolution) {
+                quality = Quality.entries.firstOrNull { it.resolution == check.grid } ?: requested
+                note = check.message
+            }
+        }
+        cancelRequested = false
         // The lab app's models run on the NPU; the processor test (TripoSR's graphs) never runs there, so its guess would say CPU.
         job = JobState(backend = if (generator.npuOnly || BuildConfig.LAB) Backend.NPU else choice ?: Capabilities.best(app),
-            status = tr("מתחיל..."), plan = generator.stages)
+            status = tr("מתחיל..."), plan = generator.stages, note = note)
         navigate(Screen.Processing)
         ProcessingService.start(app)
         CrashLog.log("Job start: generator=${generator} backend=${choice ?: "AUTO"} quality=${quality} removeBg=${removeBackground} smooth=${smooth} " +
@@ -432,6 +453,7 @@ object AppState {
                 ProcessingService.finished(app)
             }
         }
+        return null
     }
 
     private suspend fun finish(m: Mesh, thumb: Bitmap, backend: String, quality: String, timings: Map<String, Double>, seconds: Double,

@@ -181,6 +181,10 @@ object CrashLog {
         appendLine("Settings: ${runCatching { Settings.describe(app) }.getOrDefault("?")}")
         appendLine("Extras: ${runCatching { Extras.describe(app) }.getOrDefault("?")}")
         appendLine("Engines: ${runCatching { Engines.describe(app) }.getOrDefault("?")}")
+        if (BuildConfig.LAB) {
+            appendLine("--- Device profile (chip, memory, and each model's settings on this phone) ---")
+            appendLine(DeviceReader.describe(app))
+        }
         runCatching { Engines.recentRuns(app) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { runs ->
             appendLine("--- Model runs (engine, processor that ran, seconds per stage) ---")
             runs.forEach { appendLine(it) }

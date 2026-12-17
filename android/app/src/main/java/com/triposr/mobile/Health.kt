@@ -100,7 +100,10 @@ object Health {
     }
 
     private fun models(ctx: Context) {
-        val packs = listOf(ModelStore.MAIN, ModelStore.NPU, ModelStore.TRIPOSG) + Extras.all.map { it.pack }
+        // The lab app (Clayra) has no TripoSR or TripoSG: check its own packs, and never ask for TripoSR's.
+        val lab = BuildConfig.LAB
+        val packs = (if (lab) Generator.entries.filter { it.inThisApp }.map { it.pack }
+            else listOf(ModelStore.MAIN, ModelStore.NPU, ModelStore.TRIPOSG)) + Extras.all.map { it.pack }
         for (p in packs) {
             when (val s = ModelStore.status(ctx, p)) {
                 is ModelStore.Status.Failed -> report(tr("מודלים"), "${p.title}: ${s.message}")
@@ -113,10 +116,20 @@ object Health {
                 else -> {}
             }
         }
-        if (!ModelStore.isReady(ctx)) report(tr("מודלים"), tr("המודל הראשי עוד לא הורד"), Level.WARNING)
+        if (lab) {
+            // Nothing this phone can run: say why once, instead of a "download" that can't work.
+            val models = Generator.entries.filter { it.inThisApp }
+            if (models.none { it.offered(ctx) }) models.firstNotNullOfOrNull { it.unavailableReason(ctx) }
+                ?.let { report(tr("מודלים"), it, Level.WARNING) }
+        } else if (!ModelStore.isReady(ctx)) report(tr("מודלים"), tr("המודל הראשי עוד לא הורד"), Level.WARNING)
     }
 
     private fun processors(ctx: Context) {
+        if (BuildConfig.LAB) {
+            // No CPU fallback in the lab app; the profile (chip, NPU, memory) is in the report.
+            CrashLog.log("Device profile:\n" + DeviceReader.describe(ctx))
+            return
+        }
         if (!Capabilities.isSnapdragon()) {
             report(tr("מעבדים"), tr("הטלפון לא Snapdragon ({0}): רק CPU, יצירה איטית", Build.SOC_MODEL), Level.WARNING)
             return

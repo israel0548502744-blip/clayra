@@ -311,9 +311,12 @@ fun ModelsScreen() {
 }
 
 @Composable
-fun GeneratorCards(options: List<Generator>, selected: Generator, onSelect: (Generator) -> Unit) {
-    ChoiceCards(options, selected, { it.label }, onSelect,
-        subtitle = { when (it) {
+fun GeneratorCards(options: List<Generator>, selected: Generator, disabled: (Generator) -> Boolean = { false }, onSelect: (Generator) -> Unit) {
+    val ctx = LocalContext.current
+    // Lab app: a dimmed card says in short why (the full sentence is above the create button).
+    val notHere = remember(options) { options.filter { com.triposr.mobile.BuildConfig.LAB && it.unavailableReason(ctx) != null }.toSet() }
+    ChoiceCards(options, selected, { it.label }, onSelect, disabled = disabled,
+        subtitle = { if (it in notHere) tr("לא נתמך בטלפון הזה") else if (disabled(it)) tr("צריך להוריד") else when (it) {
             Generator.TRIPOSR -> tr("מהיר, עם צבעים")
             Generator.TRIPOSG -> tr("צורה חדה ומדויקת, עם צבע")
             Generator.HUNYUAN_MINI -> tr("צורה מדויקת, מודל קטן")

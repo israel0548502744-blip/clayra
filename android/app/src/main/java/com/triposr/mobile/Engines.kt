@@ -63,6 +63,11 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
                 Capabilities.probe(ctx) { job.stage(Stage.LOAD, 0.2f, it) }
             }
             Capabilities.chain(ctx, job.choice)
+        } else if (BuildConfig.LAB) {
+            // The lab app has no TripoSR graphs to test the processors with, and Stable Fast 3D's encoder exists
+            // only as NPU graphs: the NPU, where this chip has the pack (DeviceProfile), else the reason.
+            if (engine().cfg.npu(ctx) == null) throw IllegalStateException(model.unavailableReason(ctx) ?: tr("המודל הזה רץ רק על ה-NPU"))
+            listOf(Backend.NPU)
         } else {
             // The processor test ran TripoSR's graphs; this model's NPU graphs are its own pack's.
             val r = Capabilities.results(ctx)
@@ -83,7 +88,7 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
         val textureSize = when {
             !Settings.bakeTexture(ctx) -> 0
             eng.encoderBackend == Backend.CPU -> 1024
-            else -> 2048
+            else -> model.plan(ctx)?.textureMax ?: 2048
         }
         val smoothIterations = Settings.smoothStrength(ctx)
         val density = cfg.densityThreshold ?: Settings.densityThreshold(ctx)
@@ -120,12 +125,16 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
     override fun generate(job: EngineJob, input: Preview): EngineResult {
         val cut = input.cut ?: throw IllegalStateException("no cut-out")
         val tripoSG = model == Generator.TRIPOSG
+        // The device profile's limits (lab app); TripoSG keeps SgEngine's defaults.
+        val plan = model.plan(ctx)
+        plan?.let { CrashLog.log("Profile ${model.id}: max triangles ${it.maxTriangles}, texture ≤${it.textureMax}, kept DiT parts ~${it.keptParts}, lowered ${it.lowered}") }
         return SgEngine(ctx, model).use { sg ->
             val steps = if (tripoSG) Settings.sgSteps(ctx) else sg.config.defaultSteps
             val smart = tripoSG && Settings.sgGuidanceInterval(ctx)
             val out = sg.generate(cut, steps, seed = 0L, smoothIterations = if (job.smooth) Settings.smoothStrength(ctx) else 0,
                 guidanceInterval = smart, texture = Settings.bakeTexture(ctx),
-                progress = { s, p -> job.stage(s, p, s.label) }, cancelled = job.cancelled)
+                progress = { s, p -> job.stage(s, p, s.label) }, cancelled = job.cancelled,
+                maxTriangles = plan?.maxTriangles ?: SgEngine.MAX_TRIANGLES, maxTexture = plan?.textureMax ?: 3072)
             val quality = if (tripoSG) tr("TripoSG · {0} צעדים", steps) + (if (smart) tr(" · הכוונה חכמה") else "")
                 else tr("{0} · {1} צעדים", model.label, steps)
             EngineResult(out.mesh, out.timings, Backend.NPU, quality)

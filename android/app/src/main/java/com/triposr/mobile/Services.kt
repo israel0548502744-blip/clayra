@@ -188,9 +188,12 @@ enum class Generator(
     /** Installed and usable in this build. */
     fun ready(ctx: Context) = inThisApp && (!experimental || !BuildConfig.STORE) && ModelStore.isReady(ctx, pack)
 
+    /** The lab app's settings for this model on this phone (DeviceProfile), or null for the others. */
+    fun plan(ctx: Context): ModelPlan? = if (!BuildConfig.LAB) null else DeviceReader.spec(this)?.let { DeviceReader.profile(ctx).plan(it) }
+
     /** Why this phone can't run it (shown on its tile in the lab app), or null when it can. */
-    fun unavailableReason(ctx: Context): String? = when {
-        npuOnly && NpuPack.chip() == null -> tr("צריך טלפון עם המעבד העצבי (NPU) של Snapdragon 8 Elite, כמו Galaxy S25")
+    fun unavailableReason(ctx: Context): String? = plan(ctx)?.reason ?: when {
+        npuOnly && NpuPack.packChip(id) == null -> tr("צריך טלפון עם המעבד העצבי (NPU) של Snapdragon 8 Elite, כמו Galaxy S25")
         npuOnly && !Region.triposgAllowed(ctx) && !ModelStore.isReady(ctx, pack) -> tr("הרישיון של המודל לא מאפשר שימוש באזור הזה")
         else -> null
     }
@@ -199,7 +202,9 @@ enum class Generator(
     fun offered(ctx: Context): Boolean = when {
         !inThisApp -> false
         experimental && BuildConfig.STORE -> false
-        npuOnly && NpuPack.chip() == null -> false
+        // The lab app: only where this chip has the model's pack and the phone has the memory (DeviceProfile).
+        plan(ctx)?.offered == false -> false
+        npuOnly && NpuPack.packChip(id) == null -> false
         // Tencent's license (which TripoSG's code partly follows) excludes these regions.
         npuOnly && !Region.triposgAllowed(ctx) -> ModelStore.isReady(ctx, pack)
         else -> true
@@ -248,16 +253,16 @@ object ModelStore {
     val NPU = Pack("npu", tr("TripoSR — חבילת NPU")) { NpuPack.files() }
     /** Smaller variants of the first TripoSG part, only to find what fits in the NPU's memory. */
     val SG_PROBE = Pack("sg_probe", tr("TripoSG — קבצי בדיקה"), "triposg-probe") {
-        NpuPack.chip()?.let { c -> SgEngine.PROBES.flatMap { listOf("sg_probe_${it}_${c}_ctx.onnx", "sg_probe_${it}_${c}_ctx_qnn.bin") } } ?: emptyList()
+        NpuPack.packChip("triposg")?.let { c -> SgEngine.PROBES.flatMap { listOf("sg_probe_${it}_${c}_ctx.onnx", "sg_probe_${it}_${c}_ctx_qnn.bin") } } ?: emptyList()
     }
-    private val TRIPOSG_V3 = Pack("triposg_v3", "TripoSG", "triposg-v3") { NpuPack.chip()?.let { SgEngine.files(it) } ?: emptyList() }
+    private val TRIPOSG_V3 = Pack("triposg_v3", "TripoSG", "triposg-v3") { NpuPack.packChip("triposg")?.let { SgEngine.files(it) } ?: emptyList() }
     /**
      * TripoSG compiled for this chip's NPU (experimental, ~2.7 GB): the DiT in int8 weights /
      * 16-bit activations, a third of the float size; shapes 99.4-99.7% the same (sg_eval.py int8).
      * DINOv2 and the VAE are the same files as in v3, so a finished v3 download keeps them.
      */
     val TRIPOSG = Pack("triposg_v4", tr("TripoSG — מודל צורה מדויק"), "triposg-v4-int8", reuse = TRIPOSG_V3) {
-        NpuPack.chip()?.let { SgEngine.files(it) } ?: emptyList()
+        NpuPack.packChip("triposg")?.let { SgEngine.files(it) } ?: emptyList()
     }
 
     /**
@@ -265,16 +270,16 @@ object ModelStore {
      * "<engine id>_…": files without "_ctx" (config, ONNX models) on any phone, and NPU graphs
      * ("…_<chip>_ctx.onnx" / "…_<chip>_ctx_qnn.bin") only for this phone's chip.
      */
-    private fun prefixed(prefix: String): (String) -> Boolean = { n ->
-        n.startsWith("${prefix}_") && ("_ctx" !in n || NpuPack.chip()?.let { "_${it}_ctx" in n } == true)
+    private fun prefixed(prefix: String, modelId: String): (String) -> Boolean = { n ->
+        n.startsWith("${prefix}_") && ("_ctx" !in n || NpuPack.packChip(modelId)?.let { "_${it}_ctx" in n } == true)
     }
     /** Hunyuan's graphs are named "hn_…" (export_hunyuan_mini.py); its license files "hunyuan_…" go with them.
      *  The CPU reference outputs ("hn_ref_…") stay in the release. */
     val HUNYUAN_MINI = Pack("hunyuan_mini", tr("Hunyuan3D-2mini — ניסיוני"), "hunyuan-mini-v1",
-        match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn")(n) || n.startsWith("hunyuan_")) }) { emptyList() }
+        match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_mini")(n) || n.startsWith("hunyuan_")) }) { emptyList() }
     /** Stable Fast 3D runs only from its NPU graphs: the float ONNX files in the release are left out. */
     val SF3D = Pack("sf3d", tr("Stable Fast 3D — ניסיוני"), "sf3d-v1",
-        match = { n -> prefixed("sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") },
+        match = { n -> prefixed("sf3d", "sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") },
         repos = listOf(REPO, CLAYRA_REPO)) { emptyList() }
 
     sealed interface Status {
@@ -622,18 +627,22 @@ object Extras {
 
 /** Models compiled ahead of time for this phone's NPU (convert/compile_npu.py, compile-npu.yml). */
 object NpuPack {
-    /** Chip id used in the file names, or null when there's no pre-compiled pack for this SoC. */
-    fun chip(): String? = when {
-        android.os.Build.SOC_MODEL.uppercase().startsWith("SM8750") -> "sm8750"
-        else -> null
-    }
+    /** This phone's chip id ("sm8750") for any Snapdragon in [SocTable], or null (DeviceProfile). */
+    fun chip(): String? = DeviceReader.soc.soc?.chip
 
-    fun files(): List<String> = chip()?.let { c ->
+    /**
+     * The chip id to load [modelId]'s graphs for: only where [NpuPacks] lists a pack for this chip
+     * and its Hexagon NPU is one the APK's QNN libraries support. Null = no NPU pack here.
+     */
+    fun packChip(modelId: String): String? = DeviceReader.soc.soc
+        ?.takeIf { it.hexagon >= SocTable.MIN_HEXAGON && NpuPacks.has(modelId, it.chip) }?.chip
+
+    fun files(): List<String> = packChip("triposr")?.let { c ->
         listOf("encoder", "decoder").flatMap { m -> listOf("triposr_${m}_${c}_ctx.onnx", "triposr_${m}_${c}_ctx_qnn.bin") }
     } ?: emptyList()
 
-    fun encoder(ctx: Context): File? = chip()?.let { ModelStore.file(ctx, "triposr_encoder_${it}_ctx.onnx") }
-    fun decoder(ctx: Context): File? = chip()?.let { ModelStore.file(ctx, "triposr_decoder_${it}_ctx.onnx") }
+    fun encoder(ctx: Context): File? = packChip("triposr")?.let { ModelStore.file(ctx, "triposr_encoder_${it}_ctx.onnx") }
+    fun decoder(ctx: Context): File? = packChip("triposr")?.let { ModelStore.file(ctx, "triposr_decoder_${it}_ctx.onnx") }
     fun isReady(ctx: Context) = ModelStore.isReady(ctx, ModelStore.NPU)
 }
 
@@ -755,7 +764,7 @@ object DeviceTier {
 
     fun advice(ctx: Context): Advice {
         val ram = ramGb(ctx)
-        val chip = NpuPack.chip() != null
+        val chip = NpuPack.packChip("triposg") != null
         val region = Region.triposgAllowed(ctx)
         val sg = chip && region
         // A phone reports a little less than its RAM (a 12 GB phone shows about 10.9 GB).
@@ -764,7 +773,7 @@ object DeviceTier {
             ram >= 7f || (ram >= 5.5f && Capabilities.isSnapdragon()) -> Tier.MEDIUM
             else -> Tier.WEAK
         }
-        CrashLog.log("Device tier: $tier (RAM %.1f GB, chip ${NpuPack.chip() ?: "other"}, TripoSG ${if (sg) "possible" else "not here"})".format(ram))
+        CrashLog.log("Device tier: $tier (RAM %.1f GB, chip ${NpuPack.packChip("triposg") ?: "other"}, TripoSG ${if (sg) "possible" else "not here"})".format(ram))
         return Advice(tier, sg, chip && !region)
     }
 }

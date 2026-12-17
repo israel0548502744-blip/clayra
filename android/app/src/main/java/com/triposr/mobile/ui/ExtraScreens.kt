@@ -304,7 +304,7 @@ fun ExtrasSection() {
 /** Extra image-to-3D models (Settings). Only on chips with a pack compiled in CI. */
 @Composable
 fun ModelPacksSection() {
-    if (com.triposr.mobile.NpuPack.chip() == null) return
+    if (com.triposr.mobile.NpuPack.packChip("triposg") == null) return
     val ctx = LocalContext.current
     if (!com.triposr.mobile.Region.triposgAllowed(ctx) && !ModelStore.isReady(ctx, ModelStore.TRIPOSG)) return
     val scope = rememberCoroutineScope()

@@ -39,12 +39,12 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         /** Probe variants (batch x blocks, h = fp16 weights), see triposg-probe.yml. */
         val PROBES = listOf("b1x1", "b2x1", "b1x3", "b1x3h")
         const val COARSE = 64
-        const val MAX_TRIANGLES = 600_000
+        const val MAX_TRIANGLES = Limits.REF_MAX_TRIANGLES
         /** RAM that must stay free after loading a part (below this Android may kill the app). */
-        const val MIN_FREE_MB = 1300
+        const val MIN_FREE_MB = Limits.MIN_FREE_MB
         /** A part is only kept loaded across steps while this much RAM stays free. Was 2600 for the
          *  float parts (3x larger); the int8 load test opened all 7 with 1.5 GB still free. */
-        const val KEEP_FREE_MB = 1600
+        const val KEEP_FREE_MB = Limits.KEEP_FREE_MB
         const val LEVELS = 2
 
         fun filePrefix(model: Generator) = when (model) {
@@ -143,7 +143,8 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
     /** File prefix: "sg" for TripoSG, "hn" for Hunyuan3D-2mini (export_hunyuan_mini.py), the engine id for the others. */
     private val prefix = filePrefix(model)
     private fun g(name: String) = "${prefix}_${name}"
-    private val chip = NpuPack.chip() ?: throw IllegalStateException(tr("{0} צריך מעבד Snapdragon 8 Elite", tag))
+    private val chip = NpuPack.packChip(model.id) ?: throw IllegalStateException(
+        if (BuildConfig.LAB) model.unavailableReason(context) ?: tr("{0} צריך מעבד Snapdragon 8 Elite", tag) else tr("{0} צריך מעבד Snapdragon 8 Elite", tag))
     val config = Config(JSONObject(ModelStore.file(context, if (model == Generator.TRIPOSG) CONFIG else g("config.json")).readText()))
     /** DiT parts in this pack (TripoSG: always [DIT_PARTS]). */
     private val nParts = config.parts.size
@@ -305,8 +306,9 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
 
     // ------------------------------------------------------------------ pipeline
 
+    /** [maxTriangles] and [maxTexture]: the device profile's limits (DeviceProfile.plan); the defaults are the S25 Ultra's. */
     fun generate(cut: Bitmap, steps: Int, seed: Long, smoothIterations: Int, guidanceInterval: Boolean = false, texture: Boolean = true, progress: (Stage, Float) -> Unit,
-                 cancelled: () -> Boolean): TripoEngine.Output {
+                 cancelled: () -> Boolean, maxTriangles: Int = MAX_TRIANGLES, maxTexture: Int = 3072): TripoEngine.Output {
         val c = config
         val timings = LinkedHashMap<Stage, Double>()
         fun <T> timed(stage: Stage, block: () -> T): T {
@@ -355,7 +357,10 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         mesh = timed(Stage.COLOR) {
             var m = if (smoothIterations > 0) MeshTools.smooth(mesh, smoothIterations) else mesh
             // Above ~600k triangles the viewer and the print check run out of Java heap.
-            if (m.triangleCount > MAX_TRIANGLES) m = MeshTools.simplify(m, 1f - MAX_TRIANGLES.toFloat() / m.triangleCount)
+            if (m.triangleCount > maxTriangles) {
+                CrashLog.log("${tag}: ${m.triangleCount} triangles, simplified to the limit ${maxTriangles}")
+                m = MeshTools.simplify(m, 1f - maxTriangles.toFloat() / m.triangleCount)
+            }
             m.colors = runCatching { MeshColor.project(m, cut).also { projection = it }.let { MeshColor.paint(m, it) } }
                 .onFailure { CrashLog.error("${tag} colors", it) }
                 .getOrElse { FloatArray(m.positions.size) { 0.82f } }
@@ -364,7 +369,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         // Sharp colors: a texture sampled from the full-size picture.
         val proj = projection
         if (texture && proj != null) mesh = timed(Stage.TEXTURE) {
-            runCatching { MeshColor.bake(mesh, proj) }.onFailure { CrashLog.error("${tag} texture", it) }.getOrNull()
+            runCatching { MeshColor.bake(mesh, proj, maxTexture) }.onFailure { CrashLog.error("${tag} texture", it) }.getOrNull()
                 ?: mesh.also { CrashLog.log("${tag} texture skipped: mesh too dense") }
         }
         return TripoEngine.Output(mesh, timings)

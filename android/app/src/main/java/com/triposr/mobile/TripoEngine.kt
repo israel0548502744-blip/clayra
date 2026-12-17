@@ -67,6 +67,8 @@ class TriplaneConfig(
     val npu: (Context) -> Pair<File, File>? = { c ->
         if (NpuPack.isReady(c)) NpuPack.encoder(c)!! to NpuPack.decoder(c)!! else null
     },
+    /** The chip the NPU graphs of [encoderParts] were compiled for (NpuPack.packChip), null = none here. */
+    val npuChip: String? = null,
 ) {
     /**
      * One graph of an encoder chain. Its inputs are read from the chain's name -> tensor map by name,
@@ -112,7 +114,7 @@ class TriplaneConfig(
             val prefix = g.id
             val o = JSONObject(ModelStore.file(ctx, "${prefix}_config.json").readText())
             fun floats(k: String) = o.optJSONArray(k)?.let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } }
-            val chip = NpuPack.chip()
+            val chip = NpuPack.packChip(g.id)
             val encParts = parts(o)
             // Stable Fast 3D: "decoder" is an object (file, chunk, outputs), "image" holds the size,
             // "density" the surface level (on the logit when the graph stops before the activation).
@@ -152,6 +154,7 @@ class TriplaneConfig(
                         }
                     }
                 },
+                npuChip = chip,
             )
         }
     }
@@ -246,7 +249,7 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
      * run (once per slice when it has slices) and closed. Returns the "scene_codes" tensor.
      */
     private fun encodeParts(image: FloatArray): FloatArray {
-        val chip = NpuPack.chip() ?: throw IllegalStateException(tr("המודל הזה רץ רק על ה-NPU"))
+        val chip = cfg.npuChip ?: throw IllegalStateException(tr("המודל הזה רץ רק על ה-NPU"))
         val m = HashMap<String, Tens>()
         m["image"] = Tens(image, longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong()))
         for (c in cfg.constants) {

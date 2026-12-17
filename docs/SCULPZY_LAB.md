@@ -45,7 +45,9 @@
 - **תמיד מצמידים `onnxruntime==1.29.0` בייצוא.** `onnxruntime-qnn` 2.7.0 מושך ORT 1.32, שכותב IR 14, ו-ORT 1.29 בטלפון לא פותח אותו.
 - **מדריכים:** מדריך כללי למודל חדש ב-`docs/NPU_NEW_MODELS.md`. בדיקת אופרטורים ב-`convert/npu_op_probe.py`. קומפילציה ב-`convert/compile_npu.py`.
 - **בקוד:**
-  - `NpuPack.chip()` מחזיר את השבב (null בטלפון בלי NPU מתאים).
+  - `NpuPack.chip()` מחזיר את השבב לכל Snapdragon בטבלה (`SocTable` ב-`DeviceProfile.kt`, עם Hexagon ו-soc_model של QNN). `NpuPack.packChip(model)` מחזיר שבב רק כשיש לו חבילה.
+  - **פרופיל מכשיר:** `DeviceProfile.kt` (לוגיקה נקייה, נבדקת ב-JVM ב-`DeviceProfileTest`) ו-`DeviceReader.kt` (קורא מהטלפון). אילו שבבים יש להם חבילה לכל מודל: רק במפה `NpuPacks.BY_MODEL`. כשמפרסמים חבילה לשבב חדש, מוסיפים אותו שם וזהו.
+  - הפרופיל קובע לכל מודל: האם מוצע ולמה לא (משפט בעברית), אילו רמות פירוט נכנסות בזיכרון, גודל טקסטורה, מקסימום משולשים, ובדיקה לפני התחלה (RAM, זיכרון האפליקציה, אחסון). רואים הכל במסך הדוחות ובדוח המלא.
   - `SgEngine` מריץ את מודלי הדיפוזיה (TripoSG ו-Hunyuan) לפי הקובץ `*_config.json` של החבילה.
   - `TripoEngine.encodeParts()` מריץ את השרשרת של SF3D.
 
