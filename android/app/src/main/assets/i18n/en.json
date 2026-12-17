@@ -863,5 +863,9 @@
 "יוצר עם {0}. לחץ כדי להחליף או להוריד עוד.": "Creating with {0}. Tap to switch or download more.",
 "קודם צריך להוריד מודל (עוד › מודלים ומעבדים)": "Download a model first (More › Models and processors)",
 "כאן יש משבצת לכל מודל. בוחרים מודל ולוחצים \"הורד\", וזה ממשיך לבד ברקע.": "Each model has a tile here. Pick one and tap \"Download\"; it carries on in the background.",
-"המודלים של Tencent ו-Stability AI כפופים לרישיונות ולכללי השימוש שלהם (סעיף 6 בתנאי השימוש). Hunyuan3D-2mini לא מורשה באיחוד האירופי, בבריטניה ובדרום קוריאה.": "Tencent's and Stability AI's models are subject to their licenses and use rules (section 6 of the terms). Hunyuan3D-2mini is not licensed in the EU, the UK or South Korea."
+"המודלים של Tencent ו-Stability AI כפופים לרישיונות ולכללי השימוש שלהם (סעיף 6 בתנאי השימוש). Hunyuan3D-2mini לא מורשה באיחוד האירופי, בבריטניה ובדרום קוריאה.": "Tencent's and Stability AI's models are subject to their licenses and use rules (section 6 of the terms). Hunyuan3D-2mini is not licensed in the EU, the UK or South Korea.",
+"צור עם {0}": "Create with {0}",
+"העלה תמונה ואז בחר מודל": "Upload an image, then pick a model",
+"מעבד (Stable Fast 3D)": "Processor (Stable Fast 3D)",
+"רמת פירוט (Stable Fast 3D)": "Detail level (Stable Fast 3D)"
 }

@@ -283,7 +283,9 @@ object AppState {
     /** The engine that runs [g] (see Engines.kt). */
     @Synchronized
     private fun modelEngine(g: Generator): ModelEngine {
-        if (g == Generator.TRIPOSR || g.family != Family.TRIPLANE) return Engines.create(app, g) { engine() }
+        if (g == Generator.TRIPOSR) return Engines.create(app, g) { engine() }
+        // One model in memory at a time: a diffusion model needs the room the open triplane model holds.
+        if (g.family != Family.TRIPLANE) { closeOtherEngine(); return Engines.create(app, g) { engine() } }
         otherEngine?.takeIf { it.model == g }?.let { return it }
         otherEngine?.close()
         return Engines.create(app, g) { engine() }.also { otherEngine = it }
