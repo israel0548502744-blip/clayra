@@ -323,7 +323,16 @@ fun GeneratorCards(options: List<Generator>, selected: Generator, disabled: (Gen
             Generator.SF3D -> tr("מהיר, עם צבעים")
         } },
         icon = { if (it.family == com.triposr.mobile.Family.TRIPLANE) Icons.Rounded.Bolt else Icons.Rounded.ViewInAr },
-        badge = { if (it == Generator.TRIPOSG) tr("מומלץ") else if (it.experimental) tr("ניסיוני") else null })
+        badge = {
+            when {
+                // Clayra: what each model is good at, in the same badge.
+                com.triposr.mobile.BuildConfig.LAB && it == Generator.HUNYUAN_MINI -> tr("איכות גבוהה")
+                com.triposr.mobile.BuildConfig.LAB && it == Generator.SF3D -> tr("מהיר")
+                it == Generator.TRIPOSG -> tr("מומלץ")
+                it.experimental -> tr("ניסיוני")
+                else -> null
+            }
+        })
 }
 
 private val legalFiles get() = if (com.triposr.mobile.I18n.english)

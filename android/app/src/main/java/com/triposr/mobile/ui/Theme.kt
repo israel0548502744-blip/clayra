@@ -519,17 +519,22 @@ private fun ChoiceCard(
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            Text(title, color = if (selected) C.Text else C.Sub, fontSize = if (compact) 13.sp else 15.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1)
+            // A long name (Hunyuan3D-2mini) shrinks to fit the card instead of being cut off.
+            var titleSize by remember(title, compact) { mutableStateOf(if (compact) 13f else 15f) }
+            Text(title, color = if (selected) C.Text else C.Sub, fontSize = titleSize.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, maxLines = 1, softWrap = false,
+                onTextLayout = { if (it.hasVisualOverflow && titleSize > 10f) titleSize -= 0.5f })
             if (subtitle != null) Text(subtitle, color = if (selected) C.Sub else C.Faint, fontSize = 11.sp,
                 maxLines = 2, lineHeight = 14.sp,
                 textAlign = if (compact) androidx.compose.ui.text.style.TextAlign.Center else null)
         }
+        // The badge stays on the chosen card too, beside its check mark.
+        if (badge != null) Text(badge, color = C.Amber, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            modifier = Modifier.align(Alignment.TopEnd).padding(end = if (selected) 14.dp else 0.dp)
+                .clip(CircleShape).background(C.Amber.copy(alpha = 0.15f))
+                .padding(horizontal = 7.dp, vertical = 2.dp))
         if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = C.Violet,
             modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(16.dp))
-        else if (badge != null) Text(badge, color = C.Amber, fontSize = 9.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopEnd).clip(CircleShape).background(C.Amber.copy(alpha = 0.15f))
-                .padding(horizontal = 6.dp, vertical = 1.dp))
     }
 }
 

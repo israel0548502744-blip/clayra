@@ -894,5 +894,7 @@
 "בניית הצורה ({0})": "Building the shape ({0})",
 "תמונה לתלת־ממד ויצירות להדפסה, ישירות בטלפון. המודלים (Hunyuan3D-2mini, Stable Fast 3D) רצים מקומית על ": "Picture to 3D and print crafts, right on the phone. The models (Hunyuan3D-2mini, Stable Fast 3D) run locally on ",
 "מאיץ הבינה המלאכותית (NPU) עם ONNX Runtime ו-Qualcomm QNN, בלי שרת ובלי להעלות תמונות.": "the AI accelerator (NPU) with ONNX Runtime and Qualcomm QNN, with no server and no photo uploads.",
-"עובד בטלפונים עם Snapdragon 8 Elite, 8 Gen 3 ו-8 Gen 2. Hunyuan3D-2mini עובד גם ב-Snapdragon 8 Elite Gen 5.": "Works on phones with Snapdragon 8 Elite, 8 Gen 3 and 8 Gen 2. Hunyuan3D-2mini also works on Snapdragon 8 Elite Gen 5."
+"עובד בטלפונים עם Snapdragon 8 Elite, 8 Gen 3 ו-8 Gen 2. Hunyuan3D-2mini עובד גם ב-Snapdragon 8 Elite Gen 5.": "Works on phones with Snapdragon 8 Elite, 8 Gen 3 and 8 Gen 2. Hunyuan3D-2mini also works on Snapdragon 8 Elite Gen 5.",
+"איכות גבוהה": "High quality",
+"מהיר": "Fast"
 }
