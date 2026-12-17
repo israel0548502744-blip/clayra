@@ -112,6 +112,13 @@ object Settings {
     /** Big model downloads wait for Wi-Fi unless the user lets them use mobile data. */
     fun wifiOnly(ctx: Context) = prefs(ctx).getBoolean("wifi_only", true)
     fun setWifiOnly(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("wifi_only", v).apply()
+    /**
+     * Diagnostics: with Stable Fast 3D, also sample the whole grid after the fast field and log
+     * whether the surface is the same (doubles the field step's time).
+     */
+    fun checkField(ctx: Context) = prefs(ctx).getBoolean("check_field", false)
+    fun setCheckField(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("check_field", v).apply()
+
     fun bakeTexture(ctx: Context) = prefs(ctx).getBoolean("bake_texture", true)
     fun setBakeTexture(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("bake_texture", v).apply()
 

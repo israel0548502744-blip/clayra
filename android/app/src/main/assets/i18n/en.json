@@ -887,5 +887,7 @@
 "הטלפון והגדרות המודלים": "This phone and the model settings",
 "מה האפליקציה זיהתה בטלפון (שבב, מעבד עצבי, זיכרון), ואיזה מודל רץ כאן ועם אילו הגדרות.": "What the app found on this phone (chip, neural processor, memory), and which model runs here with which settings.",
 "רץ בטלפון הזה": "Runs on this phone",
-"הותאם לזיכרון: {0}": "Adjusted for memory: {0}"
+"הותאם לזיכרון: {0}": "Adjusted for memory: {0}",
+"בדיקת דיוק לשדה המהיר": "Accuracy check for the fast field",
+"Stable Fast 3D: דוגם גם את כל הנקודות ובודק שהמודל יצא זהה בדיוק (שלב השדה איטי פי כמה)": "Stable Fast 3D: also samples every point and checks the model comes out exactly the same (the field step takes several times longer)"
 }

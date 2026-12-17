@@ -955,6 +955,11 @@ fun DiagnosticsScreen() {
                     enabled = installed.isNotEmpty() && !AppState.isRunning) {
                     st.benchmark(installed) { tick++ }
                 }
+                var checkField by remember { mutableStateOf(Settings.checkField(ctx)) }
+                ToggleRow(tr("בדיקת דיוק לשדה המהיר"),
+                    tr("Stable Fast 3D: דוגם גם את כל הנקודות ובודק שהמודל יצא זהה בדיוק (שלב השדה איטי פי כמה)"), checkField) {
+                    checkField = it; Settings.setCheckField(ctx, it)
+                }
                 val runs = remember(tick, st.running) { com.triposr.mobile.Engines.recentRuns(ctx) }
                 if (runs.isNotEmpty()) androidx.compose.runtime.CompositionLocalProvider(
                     androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {

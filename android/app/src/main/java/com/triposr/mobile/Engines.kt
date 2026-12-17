@@ -103,10 +103,11 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
             for (ch in 0 until 3) for (i in 0 until plane) chw[ch * plane + i] = (chw[ch * plane + i] - mean[ch]) / std[ch]
         }
         val out = eng.reconstruct(chw, job.quality.resolution, job.smooth, textureSize,
-            smoothIterations, density,
+            smoothIterations, density, checkField = cfg.sampler != null && Settings.checkField(ctx),
             progress = { s, p -> job.stage(s, p, s.label) },
             cancelled = job.cancelled)
-        return EngineResult(out.mesh, out.timings, eng.encoderBackend, job.quality.label)
+        return EngineResult(out.mesh, out.timings, eng.encoderBackend,
+            job.quality.label + (out.fieldCheck?.let { " · ${it}" } ?: ""))
     }
 
     override fun close() {

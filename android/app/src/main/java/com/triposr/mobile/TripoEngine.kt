@@ -61,6 +61,8 @@ class TriplaneConfig(
     val constants: List<Constant> = emptyList(),
     /** Positions of the density and color outputs of the decoder. */
     val densityOutput: Int = 0,
+    /** Coarse-to-fine sampling of the field ([FieldSampler]); null = every grid point (TripoSR). */
+    val sampler: FieldSampler.Params? = null,
     val colorOutput: Int = 1,
     /** Pre-compiled NPU graphs (encoder, decoder) for this phone, or null when there are none.
      *  With [encoderParts], the first is the first part (the others sit next to it). */
@@ -140,6 +142,9 @@ class TriplaneConfig(
                 constants = constants(o),
                 densityOutput = decNames.indexOfFirst { it.startsWith("density") }.takeIf { it >= 0 } ?: 0,
                 colorOutput = decNames.indexOf("color").takeIf { it >= 0 } ?: 1,
+                // Stable Fast 3D's pack format (a "decoder" object): checked to give the same mesh as
+                // dense sampling (convert/sf3d_field_check.py).
+                sampler = if (dec != null) TripoEngine.SF3D_SAMPLER else null,
                 npu = { c ->
                     chip?.let { ch ->
                         val names = g.pack.files()
@@ -174,6 +179,15 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         const val CHUNK = 32768          // must match DECODER_CHUNK in export_onnx.py
         const val RADIUS = 0.87f
         const val DENSITY_THRESHOLD = 25f
+
+        /**
+         * Stable Fast 3D's field: a first lattice every 8 grid steps, a band of 0.25 per grid step
+         * around the surface level and one box of margin. Gave a mesh identical to dense sampling on
+         * every test image at 192 and 320, as did settings several times leaner (the margin).
+         */
+        val SF3D_SAMPLER = FieldSampler.Params(stride = 8, band = 0.25f, dilate = 1)
+        /** Rough share of the grid it queries, for the progress bar only. */
+        private const val SAMPLER_SHARE = 0.06
 
         /** QNN execution provider options for the NPU (HTP) or GPU backend. */
         fun qnnOptions(b: Backend): Map<String, String> = when (b) {
@@ -341,12 +355,24 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         sink: (Int, Int, FloatBuffer, FloatBuffer) -> Unit,
         onProgress: (Float) -> Unit,
         cancelled: () -> Boolean,
+    ) = codesTensor(sceneCodes).use { query(it, count, pointAt, sink, onProgress, cancelled) }
+
+    /** The scene codes as one tensor, to share between [query] calls (Stable Fast 3D's are 70 MB). */
+    fun codesTensor(sceneCodes: FloatArray): OnnxTensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(sceneCodes), cfg.sceneShape)
+
+    /** [query] with the scene codes already in a tensor ([codesTensor]); the caller closes it. */
+    fun query(
+        codes: OnnxTensor,
+        count: Int,
+        pointAt: (Int, FloatArray) -> Unit,
+        sink: (Int, Int, FloatBuffer, FloatBuffer) -> Unit,
+        onProgress: (Float) -> Unit,
+        cancelled: () -> Boolean,
     ) {
         val chunk = cfg.chunk
-        val codes = OnnxTensor.createTensor(env, FloatBuffer.wrap(sceneCodes), cfg.sceneShape)
         val pts = ByteBuffer.allocateDirect(chunk * 3 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         val p = FloatArray(3)
-        codes.use {
+        run {
             var start = 0
             while (start < count) {
                 if (cancelled()) throw CancellationException()
@@ -368,7 +394,8 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         }
     }
 
-    class Output(val mesh: Mesh, val timings: Map<Stage, Double>)
+    /** [fieldCheck]: the result of the dense-sampling check, when it ran. */
+    class Output(val mesh: Mesh, val timings: Map<Stage, Double>, val fieldCheck: String? = null)
 
     /**
      * Triplane -> density grid -> surface -> vertex colors -> optional baked texture of
@@ -381,6 +408,8 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         textureSize: Int,
         smoothIterations: Int = 3,
         densityThreshold: Float = DENSITY_THRESHOLD,
+        /** Diagnostics: also sample every grid point and log whether the surface is the same. */
+        checkField: Boolean = false,
         progress: (Stage, Float) -> Unit,
         cancelled: () -> Boolean,
     ): Output {
@@ -396,68 +425,128 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
             return r
         }
 
-        val codes = timed(Stage.ENCODE) { encode(image) }
-
-        val res = resolution
-        val radius = cfg.radius
-        val step = 2f * radius / (res - 1)
-        val field = timed(Stage.FIELD) {
-            val field = FloatArray(res * res * res)
+        val sceneCodes = timed(Stage.ENCODE) { encode(image) }
+        // One tensor for every decoder call of this run (FIELD can take a few dozen calls).
+        return codesTensor(sceneCodes).use { codes ->
+            val res = resolution
+            val radius = cfg.radius
+            val step = 2f * radius / (res - 1)
             val iso = if (cfg.logDensity) ln(densityThreshold) else densityThreshold
-            query(codes, field.size,
-                pointAt = { idx, p ->
-                    p[0] = -radius + (idx / (res * res)) * step
-                    p[1] = -radius + (idx / res % res) * step
-                    p[2] = -radius + (idx % res) * step
-                },
-                sink = { start, n, density, _ -> for (q in 0 until n) field[start + q] = density.get(q) - iso },
-                onProgress = { progress(Stage.FIELD, it) },
-                cancelled = cancelled)
-            field
-        }
-
-        // Treat the grid's outer layer as empty space so an object touching the bounding box
-        // still gets a closed (watertight) surface instead of a hole.
-        closeBoundary(field, res)
-        var mesh = timed(Stage.SURFACE) { SurfaceNets.extract(field, res, radius) }
-        if (mesh.vertexCount == 0) throw IllegalStateException(tr("לא נמצא אובייקט בתמונה. נסה תמונה עם אובייקט ברור במרכז."))
-        CrashLog.log("Surface: ${mesh.vertexCount} vertices, ${mesh.triangleCount} triangles")
-
-        mesh = timed(Stage.COLOR) {
-            val m = if (smooth) MeshTools.smooth(mesh, smoothIterations) else mesh
-            val colors = FloatArray(m.positions.size)
-            query(codes, m.vertexCount,
-                pointAt = { idx, p -> System.arraycopy(m.positions, idx * 3, p, 0, 3) },
-                sink = { start, n, _, color -> color.position(0); color.get(colors, start * 3, n * 3) },
-                onProgress = { progress(Stage.COLOR, it) },
-                cancelled = cancelled)
-            m.colors = colors
-            m
-        }
-
-        if (textureSize > 0) TextureAtlas.build(mesh, textureSize)?.let { atlas ->
-            mesh = timed(Stage.TEXTURE) {
-                val px = IntArray(textureSize * textureSize)
-                val pixelOf = IntArray(cfg.chunk)
-                val src = mesh.positions
-                query(codes, atlas.texelCount,
-                    pointAt = { idx, p -> pixelOf[idx % cfg.chunk] = atlas.texel(idx, src, p) },
-                    sink = { _, n, _, color ->
-                        for (q in 0 until n) {
-                            fun ch(k: Int) = (color.get(q * 3 + k).coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-                            px[pixelOf[q]] = (0xFF shl 24) or (ch(0) shl 16) or (ch(1) shl 8) or ch(2)
-                        }
-                    },
-                    onProgress = { progress(Stage.TEXTURE, it) },
-                    cancelled = cancelled)
-                Mesh(mesh.positions, mesh.normals, mesh.colors, atlas.indices).apply {
-                    uvs = atlas.uvs
-                    texture = Texture(textureSize, px)
-                }
+            fun gridPoint(idx: Int, p: FloatArray) {
+                p[0] = -radius + (idx / (res * res)) * step
+                p[1] = -radius + (idx / res % res) * step
+                p[2] = -radius + (idx % res) * step
             }
-        } ?: CrashLog.log("Texture skipped: mesh too dense for ${textureSize}px")
-        return Output(if (cfg.zUp) mesh.toYUp() else mesh, timings)
+            var check: String? = null
+            val field = timed(Stage.FIELD) {
+                val field = FloatArray(res * res * res)
+                val sampler = cfg.sampler
+                if (sampler == null) {
+                    query(codes, field.size,
+                        pointAt = ::gridPoint,
+                        sink = { start, n, density, _ -> for (q in 0 until n) field[start + q] = density.get(q) - iso },
+                        onProgress = { progress(Stage.FIELD, it) },
+                        cancelled = cancelled)
+                } else {
+                    // How many points each level takes is known only when it starts: the bar follows an
+                    // estimate and never goes back.
+                    val estimate = (field.size * SAMPLER_SHARE).toLong()
+                    var done = 0L; var shown = 0f
+                    val stats = FieldSampler.sample(field, res, sampler) { idx, count ->
+                        query(codes, count,
+                            pointAt = { q, p -> gridPoint(idx[q], p) },
+                            sink = { start, n, density, _ -> for (q in 0 until n) field[idx[start + q]] = density.get(q) - iso },
+                            onProgress = { f ->
+                                shown = maxOf(shown, ((done + f * count) / maxOf(estimate, done + count)).toFloat().coerceAtMost(0.99f))
+                                progress(Stage.FIELD, shown)
+                            },
+                            cancelled = cancelled)
+                        done += count
+                    }
+                    CrashLog.log("Field ${res}: ${stats} (%.1f%% of the grid's ${field.size})".format(100.0 * stats.points / field.size))
+                    if (checkField) check = checkAgainstDense(codes, field, res, stats, iso, ::gridPoint, cancelled)
+                }
+                field
+            }
+
+            // Treat the grid's outer layer as empty space so an object touching the bounding box
+            // still gets a closed (watertight) surface instead of a hole.
+            closeBoundary(field, res)
+            var mesh = timed(Stage.SURFACE) { SurfaceNets.extract(field, res, radius) }
+            if (mesh.vertexCount == 0) throw IllegalStateException(tr("לא נמצא אובייקט בתמונה. נסה תמונה עם אובייקט ברור במרכז."))
+            CrashLog.log("Surface: ${mesh.vertexCount} vertices, ${mesh.triangleCount} triangles, fingerprint ${fingerprint(mesh)}")
+
+            mesh = timed(Stage.COLOR) {
+                val m = if (smooth) MeshTools.smooth(mesh, smoothIterations) else mesh
+                val colors = FloatArray(m.positions.size)
+                query(codes, m.vertexCount,
+                    pointAt = { idx, p -> System.arraycopy(m.positions, idx * 3, p, 0, 3) },
+                    sink = { start, n, _, color -> color.position(0); color.get(colors, start * 3, n * 3) },
+                    onProgress = { progress(Stage.COLOR, it) },
+                    cancelled = cancelled)
+                m.colors = colors
+                m
+            }
+
+            if (textureSize > 0) TextureAtlas.build(mesh, textureSize)?.let { atlas ->
+                mesh = timed(Stage.TEXTURE) {
+                    val px = IntArray(textureSize * textureSize)
+                    val pixelOf = IntArray(cfg.chunk)
+                    val src = mesh.positions
+                    query(codes, atlas.texelCount,
+                        pointAt = { idx, p -> pixelOf[idx % cfg.chunk] = atlas.texel(idx, src, p) },
+                        sink = { _, n, _, color ->
+                            for (q in 0 until n) {
+                                fun ch(k: Int) = (color.get(q * 3 + k).coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                                px[pixelOf[q]] = (0xFF shl 24) or (ch(0) shl 16) or (ch(1) shl 8) or ch(2)
+                            }
+                        },
+                        onProgress = { progress(Stage.TEXTURE, it) },
+                        cancelled = cancelled)
+                    Mesh(mesh.positions, mesh.normals, mesh.colors, atlas.indices).apply {
+                        uvs = atlas.uvs
+                        texture = Texture(textureSize, px)
+                    }
+                }
+            } ?: CrashLog.log("Texture skipped: mesh too dense for ${textureSize}px")
+            Output(if (cfg.zUp) mesh.toYUp() else mesh, timings, check)
+        }
     }
+
+    /**
+     * Diagnostics: samples every grid point as well and checks that the coarse-to-fine [field]
+     * gives the same surface: every queried point has the very same value, and every other point
+     * the same sign (the condition under which SurfaceNets gives the same mesh). Uses no second grid.
+     */
+    private fun checkAgainstDense(codes: OnnxTensor, field: FloatArray, res: Int, stats: FieldSampler.Stats, iso: Float,
+                                  gridPoint: (Int, FloatArray) -> Unit, cancelled: () -> Boolean): String {
+        val t0 = System.nanoTime()
+        val last = res - 1
+        fun inside(q: Int, v: Float): Boolean {
+            if (v <= 0f) return false
+            val i = q / (res * res); val j = q / res % res; val k = q % res
+            return i != 0 && j != 0 && k != 0 && i != last && j != last && k != last
+        }
+        var values = 0; var signs = 0
+        query(codes, field.size, pointAt = gridPoint,
+            sink = { start, n, density, _ ->
+                for (q in 0 until n) {
+                    val idx = start + q
+                    val d = density.get(q) - iso
+                    if (stats.isKnown(idx)) { if (d.toRawBits() != field[idx].toRawBits()) values++ }
+                    else if (inside(idx, d) != inside(idx, field[idx])) signs++
+                }
+            },
+            onProgress = {}, cancelled = cancelled)
+        val ok = values == 0 && signs == 0
+        CrashLog.log("FIELD CHECK ${res}: ${if (ok) "same surface as dense sampling" else "DIFFERS"}: " +
+            "${values} queried points with another value, ${signs} other points with another sign (%.1fs)".format((System.nanoTime() - t0) / 1e9))
+        return if (ok) "field=same" else "field=DIFFERS(${values}v,${signs}s)"
+    }
+
+    /** Short hash of a mesh's positions and triangles, to compare runs in the log. */
+    private fun fingerprint(m: Mesh): String =
+        "%08x".format(31 * m.positions.contentHashCode() + m.indices.contentHashCode())
 
     private fun closeBoundary(field: FloatArray, res: Int) {
         val last = res - 1
