@@ -405,7 +405,7 @@ internal class MeshRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.035f, 0.024f, 0.09f, 1f)
+        if (BuildConfig.LAB) GLES30.glClearColor(0.06f, 0.035f, 0.02f, 1f) else GLES30.glClearColor(0.035f, 0.024f, 0.09f, 1f)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -473,7 +473,7 @@ internal class MeshRenderer : GLSurfaceView.Renderer {
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[5])
             GLES30.glEnableVertexAttribArray(0)
             GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, 0, 0)
-            GLES30.glUniform4f(loc("uFlatColor"), 0.62f, 0.5f, 1f, 0.22f)
+            if (BuildConfig.LAB) GLES30.glUniform4f(loc("uFlatColor"), 1f, 0.6f, 0.3f, 0.22f) else GLES30.glUniform4f(loc("uFlatColor"), 0.62f, 0.5f, 1f, 0.22f)
             GLES30.glDrawArrays(GLES30.GL_LINES, 0, gridCount)
         }
 
@@ -509,7 +509,7 @@ internal class MeshRenderer : GLSurfaceView.Renderer {
         if (wireframe && lineCount == 0 && lineSource != null) buildLines()
         if (wireframe && lineCount > 0) {
             GLES30.glUniform1i(loc("uFlat"), 1)
-            GLES30.glUniform4f(loc("uFlatColor"), 0.55f, 0.4f, 1f, 0.55f)
+            if (BuildConfig.LAB) GLES30.glUniform4f(loc("uFlatColor"), 1f, 0.55f, 0.25f, 0.55f) else GLES30.glUniform4f(loc("uFlatColor"), 0.55f, 0.4f, 1f, 0.55f)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, vbo[4])
             GLES30.glDrawElements(GLES30.GL_LINES, lineCount, GLES30.GL_UNSIGNED_INT, 0)
         }

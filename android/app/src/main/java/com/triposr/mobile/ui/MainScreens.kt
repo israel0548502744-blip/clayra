@@ -328,7 +328,7 @@ fun ProjectThumb(p: Project, modifier: Modifier = Modifier) {
 /** Like / unlike a project. Liked projects are kept for good. */
 @Composable
 fun HeartButton(p: Project, modifier: Modifier = Modifier) {
-    Box(modifier.size(34.dp).clip(CircleShape).background(Color(0xAA120B2A)).border(1.dp, Color(0x33FFFFFF), CircleShape)
+    Box(modifier.size(34.dp).clip(CircleShape).background((if (C.lab) Color(0xAA1E0F06) else Color(0xAA120B2A))).border(1.dp, Color(0x33FFFFFF), CircleShape)
         .pressable { AppState.toggleFavorite(p) }, contentAlignment = Alignment.Center) {
         Icon(if (p.favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, tr(if (p.favorite) "הסר מאהבתי" else "אהבתי"),
             tint = if (p.favorite) Color(0xFFFF5C8A) else Color.White, modifier = Modifier.size(18.dp))

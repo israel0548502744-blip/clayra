@@ -181,6 +181,9 @@ fun ResultScreen() {
         print = null; thinPreview = null
         Printability.baseCutMm = baseCut
         runCatching {
+            // Wait a moment first: opening results one after another (or the stress test) left
+            // the previous dense check running while the next model loaded, near the heap limit.
+            kotlinx.coroutines.delay(1200)
             // One check at a time: a check doesn't stop when its screen is left, and several
             // dense meshes checked at once (results opened one after another) ran out of heap.
             printCheckLock.withLock { withContext(Dispatchers.Default) {
@@ -299,7 +302,7 @@ fun ResultScreen() {
                     }
                 }
                 if (clean == null) Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(38.dp).clip(CircleShape)
-                    .background(Color(0xAA120B2A)).border(1.dp, Color(0x33FFFFFF), CircleShape).pressable { big = !big },
+                    .background((if (C.lab) Color(0xAA1E0F06) else Color(0xAA120B2A))).border(1.dp, Color(0x33FFFFFF), CircleShape).pressable { big = !big },
                     contentAlignment = Alignment.Center) {
                     Icon(if (big) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, tr(if (big) "הקטן" else "הגדל"),
                         tint = Color.White, modifier = Modifier.size(22.dp))
@@ -710,7 +713,7 @@ fun ProjectsScreen() {
                     Box(if (p.id == list.first().id) Modifier.tourTarget("project") else Modifier) {
                         ProjectThumb(p, Modifier.fillMaxWidth())
                         Box(Modifier.align(Alignment.TopEnd).padding(16.dp).size(34.dp).clip(CircleShape)
-                            .background(Color(0xAA120B2A)).border(1.dp, Color(0x33FFFFFF), CircleShape)
+                            .background((if (C.lab) Color(0xAA1E0F06) else Color(0xAA120B2A))).border(1.dp, Color(0x33FFFFFF), CircleShape)
                             .pressable { toDelete = p }, contentAlignment = Alignment.Center) {
                             Icon(Icons.Rounded.Delete, tr("מחק"), tint = Color.White, modifier = Modifier.size(18.dp))
                         }

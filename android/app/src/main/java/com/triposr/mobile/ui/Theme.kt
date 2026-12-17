@@ -88,7 +88,7 @@ import androidx.compose.ui.unit.sp
 import com.triposr.mobile.R
 import kotlin.math.sin
 
-/** Design tokens: deep-space purple, glass surfaces, pink→orange primary action. */
+/** Design tokens: deep-space purple (Clayra: warm orange), glass surfaces, gradient primary action. */
 /** The app's look: follow the phone, or always dark / light. Chosen in Settings. */
 enum class Look { AUTO, DARK, LIGHT }
 
@@ -108,44 +108,52 @@ object C {
     /** Set by [TripoTheme]. */
     var dark by mutableStateOf(true)
     private fun pick(d: Long, l: Long) = Color(if (dark) d else l)
+    /** Clayra (BuildConfig.LAB) is warm orange on dark clay brown; Sculpzy stays deep-space purple. */
+    val lab = com.triposr.mobile.BuildConfig.LAB
+    private fun pk(d: Long, l: Long, od: Long, ol: Long) = if (lab) pick(od, ol) else pick(d, l)
 
-    val Bg get() = pick(0xFF07051A, 0xFFF4F0FC)
-    val BgMid get() = pick(0xFF150B36, 0xFFFBF9FF)
-    val BgLow get() = pick(0xFF0D0824, 0xFFECE6FA)
+    val Bg get() = pk(0xFF07051A, 0xFFF4F0FC, 0xFF0E0805, 0xFFFFF4EC)
+    val BgMid get() = pk(0xFF150B36, 0xFFFBF9FF, 0xFF2A1208, 0xFFFFFAF5)
+    val BgLow get() = pk(0xFF0D0824, 0xFFECE6FA, 0xFF180B05, 0xFFFBE7D8)
 
     // Surfaces: translucent white over the space background, or white cards on the light one.
-    val Card get() = pick(0xFF16112F, 0xFFFFFFFF)
-    val CardHigh get() = pick(0xFF221A45, 0xFFF1ECFB)
-    val Stroke get() = pick(0x29FFFFFF, 0x24372A6E)
+    val Card get() = pk(0xFF16112F, 0xFFFFFFFF, 0xFF20130B, 0xFFFFFFFF)
+    val CardHigh get() = pk(0xFF221A45, 0xFFF1ECFB, 0xFF331E10, 0xFFFFEFE3)
+    val Stroke get() = pk(0x29FFFFFF, 0x24372A6E, 0x29FFFFFF, 0x246E3A14)
     val GlassTop get() = pick(0x1AFFFFFF, 0xFFFFFFFF)
     val GlassBottom get() = pick(0x08FFFFFF, 0xF2FFFFFF)
     /** The bottom sheet's own ground. */
-    val SheetTop get() = pick(0xFF241A4D, 0xFFFFFFFF)
-    val SheetBottom get() = pick(0xFF120C2C, 0xFFF1ECFB)
+    val SheetTop get() = pk(0xFF241A4D, 0xFFFFFFFF, 0xFF3A2111, 0xFFFFFFFF)
+    val SheetBottom get() = pk(0xFF120C2C, 0xFFF1ECFB, 0xFF1B0E07, 0xFFFFEFE3)
 
-    val Purple get() = pick(0xFF8B5CF6, 0xFF7C3AED)
-    val Violet get() = pick(0xFFC084FC, 0xFF7C3AED)
-    val Magenta get() = pick(0xFFD946EF, 0xFFC026D3)
-    val Pink get() = pick(0xFFF0509E, 0xFFE0408F)
-    val Orange get() = pick(0xFFFF9554, 0xFFE8742A)
-    val Text get() = pick(0xFFF6F3FF, 0xFF1C1637)
-    val Sub get() = pick(0xFFB3ABD6, 0xFF5F5880)
-    val Faint get() = pick(0xFF7D75A8, 0xFF8C86A8)
+    val Purple get() = pk(0xFF8B5CF6, 0xFF7C3AED, 0xFFF97316, 0xFFEA580C)
+    val Violet get() = pk(0xFFC084FC, 0xFF7C3AED, 0xFFFDBA74, 0xFFDD5A0C)
+    val Magenta get() = pk(0xFFD946EF, 0xFFC026D3, 0xFFFF7A2F, 0xFFEA580C)
+    val Pink get() = pk(0xFFF0509E, 0xFFE0408F, 0xFFFF5F2E, 0xFFE8501F)
+    val Orange get() = pk(0xFFFF9554, 0xFFE8742A, 0xFFFFB347, 0xFFD97706)
+    val Text get() = pk(0xFFF6F3FF, 0xFF1C1637, 0xFFFFF6EE, 0xFF2A1608)
+    val Sub get() = pk(0xFFB3ABD6, 0xFF5F5880, 0xFFD8BBA4, 0xFF6E5444)
+    val Faint get() = pk(0xFF7D75A8, 0xFF8C86A8, 0xFFA48772, 0xFF9C8676)
     val Green get() = pick(0xFF4ADE80, 0xFF15803D)
     val Red get() = pick(0xFFFB7185, 0xFFE11D48)
     val Amber get() = pick(0xFFFBBF24, 0xFFB45309)
 
     /** A faint layer on a surface ([alpha] 0..255 as on dark): white on dark, deep purple on light. */
-    fun veil(alpha: Int) = if (dark) Color(255, 255, 255, alpha) else Color(55, 42, 110, (alpha * 0.75f).toInt())
+    fun veil(alpha: Int) = if (dark) Color(255, 255, 255, alpha) else if (lab) Color(110, 55, 20, (alpha * 0.75f).toInt()) else Color(55, 42, 110, (alpha * 0.75f).toInt())
     /** A slightly sunken area (picture wells, segmented tracks). */
-    val Sink get() = pick(0x33000000, 0x14372A6E)
+    val Sink get() = pk(0x33000000, 0x14372A6E, 0x33000000, 0x146E3714)
 
-    val Primary get() = Brush.horizontalGradient(listOf(Color(0xFFE6479F), Color(0xFFFF6F6A), Color(0xFFFFA04C)))
-    val Accent get() = Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFD946EF)))
-    val Title get() = if (dark) Brush.horizontalGradient(listOf(Color(0xFFF1ECFF), Color(0xFFC3B2FF), Color(0xFFEADFFF)))
+    val Primary get() = if (lab) Brush.horizontalGradient(listOf(Color(0xFFFF4D1F), Color(0xFFFF7A1A), Color(0xFFFFB238)))
+        else Brush.horizontalGradient(listOf(Color(0xFFE6479F), Color(0xFFFF6F6A), Color(0xFFFFA04C)))
+    val Accent get() = if (lab) Brush.linearGradient(listOf(Color(0xFFF97316), Color(0xFFFFB238)))
+        else Brush.linearGradient(listOf(Color(0xFF8B5CF6), Color(0xFFD946EF)))
+    val Title get() = if (lab) (if (dark) Brush.horizontalGradient(listOf(Color(0xFFFFF1E4), Color(0xFFFFB47A), Color(0xFFFFE9D6)))
+        else Brush.horizontalGradient(listOf(Color(0xFF4A1F07), Color(0xFFC2410C), Color(0xFF4A1F07))))
+        else if (dark) Brush.horizontalGradient(listOf(Color(0xFFF1ECFF), Color(0xFFC3B2FF), Color(0xFFEADFFF)))
         else Brush.horizontalGradient(listOf(Color(0xFF2A1F5C), Color(0xFF6D28D9), Color(0xFF2A1F5C)))
     val GlassFill get() = Brush.verticalGradient(listOf(GlassTop, GlassBottom))
     val GlassEdge get() = if (dark) Brush.verticalGradient(listOf(Color(0x40FFFFFF), Color(0x0AFFFFFF)))
+        else if (lab) Brush.verticalGradient(listOf(Color(0x246E3A14), Color(0x146E3A14)))
         else Brush.verticalGradient(listOf(Color(0x24372A6E), Color(0x14372A6E)))
 }
 
@@ -206,13 +214,13 @@ fun SpaceBackground(modifier: Modifier = Modifier) {
         val w = size.width; val h = size.height
         val phase = t * 6.2832f
         val glow = if (C.dark) 1f else 0.3f  // the same lights, much softer on the light ground
-        drawCircle(Brush.radialGradient(listOf(Color(0x557C3AED).let { it.copy(alpha = it.alpha * glow) }, Color.Transparent),
+        drawCircle(Brush.radialGradient(listOf((if (C.lab) Color(0x55EA580C) else Color(0x557C3AED)).let { it.copy(alpha = it.alpha * glow) }, Color.Transparent),
             center = Offset(w * (0.15f + 0.05f * sin(phase)), h * 0.12f), radius = w * 0.9f),
             radius = w * 0.9f, center = Offset(w * (0.15f + 0.05f * sin(phase)), h * 0.12f))
-        drawCircle(Brush.radialGradient(listOf(Color(0x40DB2777).let { it.copy(alpha = it.alpha * glow) }, Color.Transparent),
+        drawCircle(Brush.radialGradient(listOf((if (C.lab) Color(0x40F59E0B) else Color(0x40DB2777)).let { it.copy(alpha = it.alpha * glow) }, Color.Transparent),
             center = Offset(w * 0.95f, h * (0.55f + 0.04f * sin(phase + 2f))), radius = w * 0.75f),
             radius = w * 0.75f, center = Offset(w * 0.95f, h * (0.55f + 0.04f * sin(phase + 2f))))
-        drawCircle(Brush.radialGradient(listOf(Color(0x332563EB).let { it.copy(alpha = it.alpha * glow) }, Color.Transparent),
+        drawCircle(Brush.radialGradient(listOf((if (C.lab) Color(0x33B91C1C) else Color(0x332563EB)).let { it.copy(alpha = it.alpha * glow) }, Color.Transparent),
             center = Offset(w * 0.1f, h * 0.9f), radius = w * 0.8f),
             radius = w * 0.8f, center = Offset(w * 0.1f, h * 0.9f))
     }

@@ -190,7 +190,7 @@ private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 /** The glowing "create" bar: the one obvious place to start. */
 @Composable
 private fun CreateBar(modifier: Modifier = Modifier) {
-    val border = Brush.horizontalGradient(listOf(Color(0xFF7C5CFF), Color(0xFFD946EF), Color(0xFFFB923C)))
+    val border = Brush.horizontalGradient(if (C.lab) listOf(Color(0xFFFF4D1F), Color(0xFFFF8A1F), Color(0xFFFFC14D)) else listOf(Color(0xFF7C5CFF), Color(0xFFD946EF), Color(0xFFFB923C)))
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(border).padding(1.5.dp)) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(21.dp)).background(C.Card).pressable { AppState.startNew() }
             .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -261,7 +261,7 @@ private fun Showcase() {
 
 @Composable
 private fun SlideCard(s: Slide) {
-    val glow = Brush.linearGradient(listOf(Color(0xCC7C5CFF), Color(0x55D946EF), Color(0x337C5CFF)))
+    val glow = Brush.linearGradient(if (C.lab) listOf(Color(0xCCF97316), Color(0x55FFB238), Color(0x33F97316)) else listOf(Color(0xCC7C5CFF), Color(0x55D946EF), Color(0x337C5CFF)))
     Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(26.dp)).background(glow).padding(1.dp)) {
         Box(Modifier.fillMaxSize().clip(RoundedCornerShape(25.dp))
             .background(Brush.linearGradient(listOf(C.CardHigh, C.Card)))) {
@@ -305,12 +305,12 @@ private fun WireModel(modifier: Modifier, cube: Boolean = false) {
         a
     } else 0.6f
     val (verts, edges) = remember(cube) { if (cube) cubeShape() else ballShape() }
-    val lineA = Color(0xFF8B7CFF); val lineB = Color(0xFFE879F9)
+    val lineA = if (C.lab) Color(0xFFFF8A3D) else Color(0xFF8B7CFF); val lineB = if (C.lab) Color(0xFFFFC46B) else Color(0xFFE879F9)
     Canvas(modifier) {
         val c = Offset(size.width / 2, size.height * 0.46f)
         val r = size.minDimension * 0.36f
         // Floor: a glowing ellipse and a few rings.
-        drawOval(Brush.radialGradient(listOf(Color(0x667C5CFF), Color.Transparent), Offset(c.x, c.y + r * 1.15f), r * 1.3f),
+        drawOval(Brush.radialGradient(listOf(if (C.lab) Color(0x66F97316) else Color(0x667C5CFF), Color.Transparent), Offset(c.x, c.y + r * 1.15f), r * 1.3f),
             Offset(c.x - r * 1.3f, c.y + r * 0.85f), Size(r * 2.6f, r * 0.6f))
         val ca = cos(angle); val sa = sin(angle); val tilt = 0.42f; val ct = cos(tilt); val st = sin(tilt)
         val pts = verts.map { v ->

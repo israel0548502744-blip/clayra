@@ -328,7 +328,34 @@ object ModelStore {
      */
     fun isReady(ctx: Context, pack: Pack = MAIN): Boolean {
         known(ctx, pack)
-        return pack.files().isNotEmpty() && prefs(ctx, pack).getBoolean("complete", false) && sizesMatch(ctx, pack)
+        if (pack.files().isEmpty()) return false
+        val complete = prefs(ctx, pack).getBoolean("complete", false) || settled(ctx, pack)
+        return complete && sizesMatch(ctx, pack)
+    }
+
+    /**
+     * Marks a pack complete when every one of its downloads has finished, even if the models
+     * screen was never open to see it (a download finished in the background stayed "not ready").
+     */
+    private fun settled(ctx: Context, pack: Pack): Boolean {
+        val p = prefs(ctx, pack)
+        val ids = pack.files().map { p.getLong("id_${it}", -1) }.filter { it >= 0 }
+        if (ids.isEmpty()) return false
+        val dm = ctx.getSystemService(DownloadManager::class.java) ?: return false
+        val ok = runCatching {
+            dm.query(DownloadManager.Query().setFilterById(*ids.toLongArray())).use { c ->
+                var n = 0
+                while (c.moveToNext()) {
+                    if (c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) != DownloadManager.STATUS_SUCCESSFUL) return@use false
+                    n++
+                }
+                n == ids.size
+            }
+        }.getOrDefault(false)
+        if (!ok || !sizesMatch(ctx, pack)) return false
+        p.edit().putBoolean("complete", true).apply()
+        CrashLog.log("Download ${pack.key} complete (found finished)")
+        return true
     }
 
     private fun sizesMatch(ctx: Context, pack: Pack) = pack.files().all { name ->
