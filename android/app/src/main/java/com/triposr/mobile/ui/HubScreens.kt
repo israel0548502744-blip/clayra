@@ -388,7 +388,9 @@ fun TermsDialog(onAccept: () -> Unit) {
                     tr("התמונות שלך לא יוצאות מהטלפון: הכל מעובד במכשיר."),
                     tr("אתה אחראי למה שאתה יוצר. דמויות, לוגואים ומותגים (למשל של דיסני) שייכים לבעליהם: אל תמכור הדפסות שלהם בלי רשות."),
                     tr("המודלים נוצרים בבינה מלאכותית ועלולים להיות לא מדויקים. בדוק לפני הדפסה."),
-                )) Row {
+                ) + (if (com.triposr.mobile.BuildConfig.LAB) listOf(
+                    tr("המודלים של Tencent ו-Stability AI כפופים לרישיונות ולכללי השימוש שלהם (סעיף 6 בתנאי השימוש). Hunyuan3D-2mini לא מורשה באיחוד האירופי, בבריטניה ובדרום קוריאה."),
+                ) else emptyList())) Row {
                     Text("•", color = C.Violet, modifier = Modifier.width(14.dp))
                     Text(line, color = C.Sub, fontSize = 14.sp)
                 }

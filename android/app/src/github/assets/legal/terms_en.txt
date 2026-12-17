@@ -1,0 +1,72 @@
+Terms of use
+Last updated: December 17, 2026
+
+The Hebrew version of these terms is the binding one; this English text is a translation.
+
+1. General
+The Sculpzy app ("the app") lets you create 3D models and print crafts (keychains, cookie cutters, QR plates, lithophanes, stamps and more) from pictures and text, right on the phone. On first launch you are shown the main terms and a link to the full text, and use starts only after you tap "I agree". If you do not agree to the terms, do not use the app.
+
+2. The content you create is your responsibility
+- You are responsible for every picture, text, logo or character you put into the app, and for every model or object you create, print, share or sell.
+- Use only pictures and content you have the right to use: pictures you took yourself, content you have permission for, or content that is free to use.
+- Characters, symbols, logos and trade names (for example characters from Disney, Marvel, Pokémon, sports teams or brands) are protected by copyright and trademarks. Creating, printing and especially selling such objects without the right holder's permission may break the law. This is solely your responsibility.
+- Do not use the app to create illegal, offensive or misleading content, or content that harms another person's privacy (for example a model of a person from a picture taken without their knowledge).
+- Do not use the app to create weapons, weapon parts or dangerous objects.
+- The app grants no license or right to use the characters, logos, brands or works of others. Being able to create a model of a character is not permission to use it.
+- We may limit or block uses that break these terms, as far as is technically possible.
+
+3. The results
+- The models are made by artificial intelligence and may be inaccurate, partial or different from the original. Check every model before printing.
+- Sizes, thicknesses and the print check are estimates only. The app is not responsible for failed prints, wasted material or damage to a printer.
+- Objects that touch food (cookie cutters, stamps): home printing leaves grooves where bacteria can collect. Use a food-safe material, clean thoroughly and use them only briefly. This is your responsibility.
+- The files the app creates are not a safety or regulatory approval for any printed product, nor for food contact. Safety depends on the printing material, the printer, the printing process and cleaning.
+- A Wi‑Fi QR plate contains the password inside the code: anyone who scans it can see it.
+
+4. Ownership
+- The models and files you create belong to you, subject to third-party rights in the content you put in (see section 2).
+- The app itself, its design and its code belong to the developer. Open-source components and third-party models in the app are subject to their own licenses (Settings → Legal → Open-source licenses).
+- You may not copy, decompile or redistribute the app or the model files it downloads, except as the licenses of the open-source components expressly allow.
+
+5. Downloaded models
+Some models are downloaded from the internet after installation. The download may be large (up to several GB) and is best done on Wi‑Fi. Some models may not be available in every country.
+
+6. Third-party models and their rules
+The app downloads and runs models made by other companies on your phone. Each model is subject to its own license. The full text of every license, together with the copyright notices, is in the app (Settings → Legal → Open-source licenses), and you can also download it from the links here:
+- Hunyuan3D-2mini by Tencent: Tencent Hunyuan 3D 2.0 Community License.
+  https://raw.githubusercontent.com/Tencent-Hunyuan/Hunyuan3D-2/main/LICENSE
+  Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
+- Stable Fast 3D by Stability AI: Stability AI Community License. Powered by Stability AI.
+  https://stability.ai/community-license-agreement
+  Stability AI Acceptable Use Policy: https://stability.ai/use-policy
+- The Qualcomm NPU runtime libraries (Qualcomm AI Engine Direct) are subject to Qualcomm's license:
+  https://softwarecenter.qualcomm.com/api/download/software/licenses/ai_model_hub/v1/LICENSE.pdf
+Tencent, Stability AI and Qualcomm are not affiliated with the app and do not sponsor or endorse it. Their names appear here only to identify where the components come from.
+
+The following rules bind you as part of these terms whenever you use the models and their outputs:
+a. Hunyuan3D-2mini is not licensed for use in the European Union, the United Kingdom or South Korea. You may not download, run, display or distribute it or its outputs there, and the app does not offer it there.
+b. You may not use Hunyuan3D-2mini, or any output or results of it, to improve any other AI model.
+c. Your use of Hunyuan3D-2mini is subject to Tencent's Acceptable Use Policy (Exhibit A of the license, in full in the app). Among other things, you may not use it: in violation of any law; to harm yourself or others, or repurpose or distribute its output to harm; to override or circumvent safety guardrails; to exploit or harm minors; to generate false information meant to harm others or influence elections; to generate fake online engagement such as fake reviews; to defame or harass; to generate malware; to generate personal identifiable information to harm others; to impersonate a person without consent; to make high-stakes automated decisions about a person's safety, rights or wellbeing; to promote violent extremism or terrorism; to discriminate; to exploit the vulnerabilities of a group; for military purposes; or for the unlicensed practice of a regulated profession.
+d. When you place content made with Hunyuan3D-2mini in any public context, expressly and conspicuously identify that it is machine generated.
+e. Your use of Stable Fast 3D and its outputs is subject to Stability AI's Acceptable Use Policy (linked above). You may not use it or its outputs to create or improve any foundational generative AI model, and you may not present content made with it as made by a human.
+f. You may not decompile, reverse engineer or extract the Qualcomm libraries in the app, or use them in violation of export control laws.
+g. Each licensor may update its use policy, and the current version applies to you.
+h. The models and their outputs are provided "as is", without any warranty from their owners (see also section 7).
+
+7. Limitation of liability
+The app is provided "AS IS", with no promise that it will work on every device, without faults or without interruption. To the fullest extent the law allows, the developer will not be liable for direct or indirect damage caused by using the app or the objects made with it.
+
+8. Reporting an infringement
+If you believe content created or shared with the app infringes your rights, contact us at the e-mail in section 11 and include:
+- a description of the work and where it was published (a link or screenshot);
+- the right you believe is infringed and who owns it;
+- your contact details and a statement that the information is correct to the best of your knowledge.
+We will confirm receipt within 7 days and reply on the merits within 14 days. The app does not store or publish users' creations, so we cannot remove a creation published elsewhere: in that case we will refer you to the place where it was published. If the report concerns content we provide (for example a sample, template or marketing material), we will remove it in the next update.
+
+9. Changes
+These terms may be updated. We will update the date at the top. After a material change, the app will show you the terms again and ask for your consent before you continue.
+
+10. Law and jurisdiction
+These terms are governed by the laws of the State of Israel, and the competent courts in Israel have exclusive jurisdiction, subject to consumer rights that cannot be waived under the law of the country where you live.
+
+11. Contact
+israel0546631352@gmail.com
