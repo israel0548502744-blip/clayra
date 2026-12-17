@@ -406,7 +406,9 @@ fun ResultScreen() {
                             Column(Modifier.weight(1f)) {
                                 Text(project.name, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(projectKind(project), color = C.Violet, fontSize = 12.sp)
+                                // The lab app compares models, so the card says which one made this.
+                                val madeBy = if (BuildConfig.LAB) com.triposr.mobile.Generator.ofKind(project.kind)?.label else null
+                                Text(projectKind(project) + (madeBy?.let { " · $it" } ?: ""), color = C.Violet, fontSize = 12.sp)
                             }
                             Text(if (details) tr("פחות") else tr("פרטים"), color = C.Sub, fontSize = 13.sp)
                         }
