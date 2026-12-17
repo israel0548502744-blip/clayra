@@ -918,6 +918,24 @@ fun DiagnosticsScreen() {
                     Actions.copy(ctx, (crash?.let { it + "\n\n" } ?: "") + report, tr("הדוח"))
                 }
             }
+            if (BuildConfig.LAB) Section(title = tr("הטלפון והגדרות המודלים")) {
+                Text(tr("מה האפליקציה זיהתה בטלפון (שבב, מעבד עצבי, זיכרון), ואיזה מודל רץ כאן ועם אילו הגדרות."), color = C.Sub, fontSize = 13.sp)
+                val prof = remember(tick) { com.triposr.mobile.DeviceReader.profile(ctx) }
+                for (g in com.triposr.mobile.Generator.entries.filter { it.inThisApp }) {
+                    val p = remember(tick) { g.plan(ctx) }
+                    val why = remember(tick) { g.unavailableReason(ctx) }
+                    Text(g.label + ": " + (why ?: tr("רץ בטלפון הזה")), color = if (why == null) C.Green else C.Amber, fontSize = 13.sp)
+                    if (p != null && why == null && p.lowered.isNotEmpty()) Text(tr("הותאם לזיכרון: {0}", p.lowered.joinToString()), color = C.Amber, fontSize = 12.sp)
+                }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                    SelectionContainer {
+                        Text(prof.describe().trimEnd(), color = C.Sub, fontSize = 10.sp, fontFamily = FontFamily.Monospace,
+                            lineHeight = 13.sp, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(C.Bg).padding(10.dp))
+                    }
+                }
+            }
             Section(title = tr("בדיקת עומס")) {
                 Text(tr("פותחת את כל הפרויקטים שוב ושוב (בסבב האחרון מהר, כמו לחיצות רצופות) ורושמת זיכרון אחרי כל צעד. ") +
                     tr("אם האפליקציה נסגרת באמצע, בהפעלה הבאה יופיע כאן דוח עם הצעד האחרון."), color = C.Sub, fontSize = 13.sp)

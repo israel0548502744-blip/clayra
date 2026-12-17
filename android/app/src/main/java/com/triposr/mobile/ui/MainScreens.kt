@@ -469,7 +469,10 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
     var removeBg by remember { mutableStateOf(Settings.removeBackground(ctx)) }
     var smooth by remember { mutableStateOf(Settings.smooth(ctx)) }
     var generator by remember { mutableStateOf(Settings.generator(ctx)) }
-    val generators = remember { Generator.available(ctx) }
+    // The lab app shows a card for each of its models, also one not downloaded or that this phone can't
+    // run (dimmed, with the reason below); Sculpzy shows the installed ones.
+    val generators = remember { if (BuildConfig.LAB) Generator.entries.filter { it.inThisApp } else Generator.available(ctx) }
+    var startError by remember { mutableStateOf<String?>(null) }
     var sourceMenu by remember { mutableStateOf(false) }
     var showOriginal by remember { mutableStateOf(false) }
     var tapMode by remember { mutableStateOf(false) }
@@ -564,7 +567,10 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
             }
 
             if (generators.size > 1) Section(Modifier.enter(2), title = tr("מודל")) {
-                GeneratorCards(generators, generator) { generator = it; Settings.setGenerator(ctx, it) }
+                GeneratorCards(generators, generator, disabled = { BuildConfig.LAB && !it.ready(ctx) }) {
+                    generator = it; startError = null
+                    if (it.ready(ctx)) Settings.setGenerator(ctx, it)
+                }
                 Text(generator.hint, color = C.Sub, fontSize = 12.sp)
             }
             // Processor and detail apply to the triplane models (TripoSR, Stable Fast 3D); the others run on the NPU.
@@ -574,8 +580,12 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                     BackendPicker(backend) { backend = it; Settings.setBackendChoice(ctx, it) }
                 }
                 Section(Modifier.enter(3), title = tr("רמת פירוט")) {
-                    QualityCards(quality) { quality = it; Settings.setQuality(ctx, it) }
+                    // Lab app: only the grids this phone's Java heap holds (DeviceProfile); all four on the S25 Ultra.
+                    val grids = remember(generator) { generator.plan(ctx)?.grids }
+                    QualityCards(quality, allowed = { grids == null || it.resolution in grids }) { quality = it; Settings.setQuality(ctx, it) }
                     Text("${quality.resolution}³ · ${quality.hint}", color = C.Sub, fontSize = 12.sp)
+                    if (grids != null && quality.resolution !in grids) Text(tr("בטלפון הזה רמת הפירוט הגבוהה ביותר היא {0}³ (זיכרון האפליקציה).", grids.max()),
+                        color = C.Amber, fontSize = 12.sp)
                 }
             }
             Section(Modifier.enter(4)) {
@@ -592,13 +602,18 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
             // Models other than TripoSR are only offered once installed (Settings.generator).
             val modelReady = if (BuildConfig.LAB) generator.ready(ctx) else status is ModelStore.Status.Ready || generator != Generator.TRIPOSR
-            if (!modelReady) {
-                Text(if (BuildConfig.LAB) tr("קודם צריך להוריד מודל (עוד › מודלים ומעבדים)") else tr("קודם צריך להוריד את המודל (במסך הבית)"), color = C.Amber, fontSize = 13.sp,
+            // Lab app: why this phone can't run the chosen model (no matching NPU, too little memory), in plain words.
+            val blocked = remember(generator) { if (BuildConfig.LAB) generator.unavailableReason(ctx) else null }
+            val why = startError ?: blocked ?: if (!modelReady) {
+                if (BuildConfig.LAB) tr("קודם צריך להוריד את {0} (עוד › מודלים ומעבדים)", generator.label) else tr("קודם צריך להוריד את המודל (במסך הבית)")
+            } else null
+            if (why != null) {
+                Text(why, color = if (startError != null) C.Red else C.Amber, fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), textAlign = TextAlign.Center)
             }
             GradientButton(tr("צור מודל 3D"), Modifier.fillMaxWidth(), sparkles = true,
-                enabled = image != null && modelReady && !AppState.isRunning) {
-                AppState.start(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
+                enabled = image != null && modelReady && blocked == null && !AppState.isRunning) {
+                startError = AppState.start(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
             }
         }
     }
@@ -748,6 +763,7 @@ fun ProcessingScreen() {
                         Chip(tr("רץ על {0}", job.backend.label), C.Violet)
                         Chip("%d:%02d".format(sec / 60, sec % 60), C.Sub)
                     }
+                    job.note?.let { Text(it, color = C.Amber, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp)) }
                 }
             }
 
@@ -818,7 +834,7 @@ fun BackendPicker(choice: Backend?, onChoice: (Backend?) -> Unit) {
 fun NpuPackCard(status: ModelStore.Status) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    if (com.triposr.mobile.NpuPack.chip() == null) return
+    if (com.triposr.mobile.NpuPack.packChip("triposr") == null) return
     var size by remember { mutableStateOf<Long?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
@@ -868,9 +884,9 @@ fun NpuPackCard(status: ModelStore.Status) {
 
 /** Detail level as cards with a speed hint. */
 @Composable
-fun QualityCards(selected: Quality, onSelect: (Quality) -> Unit) {
-    ChoiceCards(Quality.entries.toList(), selected, { it.label }, onSelect, columns = 4,
-        subtitle = { "${it.resolution}³" },
+fun QualityCards(selected: Quality, allowed: (Quality) -> Boolean = { true }, onSelect: (Quality) -> Unit) {
+    ChoiceCards(Quality.entries.toList(), selected, { it.label }, { if (allowed(it)) onSelect(it) }, columns = 4,
+        subtitle = { "${it.resolution}³" }, disabled = { !allowed(it) },
         icon = { when (it) { Quality.LOW -> Icons.Rounded.Bolt; Quality.MEDIUM -> Icons.Rounded.Tune
             Quality.HIGH -> Icons.Rounded.AutoAwesome; Quality.MAX -> Icons.Rounded.Star } })
 }

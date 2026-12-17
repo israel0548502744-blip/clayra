@@ -67,6 +67,8 @@ object Capabilities {
 
     /** Fastest backend that passed the test (NPU, then GPU, then CPU). */
     fun best(ctx: Context): Backend {
+        // The lab app has no TripoSR graphs to test with; its models run on the NPU wherever their pack exists.
+        if (BuildConfig.LAB) return if (Generator.entries.any { it.inThisApp && NpuPack.packChip(it.id) != null }) Backend.NPU else Backend.CPU
         val r = results(ctx)
         return Backend.entries.firstOrNull { r[it]?.support == Support.OK } ?: Backend.CPU
     }
@@ -82,6 +84,11 @@ object Capabilities {
         (if (it.ms > 0) "(%.0fms)".format(it.ms) else "") + (if (it.detail.isNotEmpty()) "[${it.detail.take(80)}]" else "") }
 
     suspend fun probe(ctx: Context, onStatus: (String) -> Unit): Map<Backend, BackendResult> = withContext(Dispatchers.IO) {
+        if (BuildConfig.LAB) {
+            // The test runs TripoSR's decoder, which the lab app doesn't have (DeviceProfile decides there).
+            CrashLog.log("Probe skipped in the lab app (no TripoSR graphs)")
+            return@withContext results(ctx)
+        }
         val found = LinkedHashMap<Backend, BackendResult>()
         if (!isSnapdragon()) {
             CrashLog.log("Probe: not a Snapdragon (${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}), CPU only")

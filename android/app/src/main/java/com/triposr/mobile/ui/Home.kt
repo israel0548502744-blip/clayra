@@ -154,7 +154,10 @@ private fun LabModelsCard() {
         Column(Modifier.weight(1f)) {
             Text(tr("המודלים ({0})", com.triposr.mobile.Generator.entries.count { it.inThisApp }), color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             // The model is picked on the create screen now, so only a missing model needs a line here.
-            if (installed.isEmpty()) Text(tr("עוד לא הורדת מודל. לחץ כאן כדי לבחור ולהוריד."), color = C.Sub, fontSize = 12.sp)
+            // On a phone that can run none of them (no matching NPU, too little memory), say why instead of "download".
+            val why = remember { com.triposr.mobile.Generator.entries.filter { it.inThisApp }
+                .takeIf { gs -> gs.none { it.offered(ctx) } }?.firstNotNullOfOrNull { it.unavailableReason(ctx) } }
+            if (installed.isEmpty()) Text(why ?: tr("עוד לא הורדת מודל. לחץ כאן כדי לבחור ולהוריד."), color = if (why != null) C.Amber else C.Sub, fontSize = 12.sp)
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = C.Sub)
     }
