@@ -896,5 +896,10 @@
 "מאיץ הבינה המלאכותית (NPU) עם ONNX Runtime ו-Qualcomm QNN, בלי שרת ובלי להעלות תמונות.": "the AI accelerator (NPU) with ONNX Runtime and Qualcomm QNN, with no server and no photo uploads.",
 "עובד בטלפונים עם Snapdragon 8 Elite, 8 Gen 3 ו-8 Gen 2. Hunyuan3D-2mini עובד גם ב-Snapdragon 8 Elite Gen 5.": "Works on phones with Snapdragon 8 Elite, 8 Gen 3 and 8 Gen 2. Hunyuan3D-2mini also works on Snapdragon 8 Elite Gen 5.",
 "איכות גבוהה": "High quality",
-"מהיר": "Fast"
+"מהיר": "Fast",
+"תוקן להדפסה: המודל סגור והדפנות בעובי {0} מ״מ לפחות. כדי לשמור, לחץ \"שמור שינויים בפרויקט\" בלשונית עריכה.": "Fixed for printing: the model is closed and its walls are at least {0} mm thick. To keep it, tap \"Save changes to the project\" on the Edit tab.",
+"התיקון להדפסה נכשל: {0}": "The print fix failed: {0}",
+"מתקן להדפסה… {0}%": "Fixing for print… {0}%",
+"תיקון להדפסה": "Fix for printing",
+"בונה את המודל מחדש כגוף אחד סגור, עם דפנות של 1.2 מ״מ לפחות. הצביעה החדה מתחלפת בצבע בסיסי.": "Rebuilds the model as one closed solid with walls of at least 1.2 mm. The sharp texture is replaced by base colors."
 }

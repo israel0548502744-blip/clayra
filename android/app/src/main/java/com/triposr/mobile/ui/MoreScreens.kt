@@ -108,6 +108,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import com.triposr.mobile.Mesh
 import com.triposr.mobile.PrintModel
 import com.triposr.mobile.Printability
+import com.triposr.mobile.Solidify
+import com.triposr.mobile.Limits
 import com.triposr.mobile.Backend
 import com.triposr.mobile.Capabilities
 import com.triposr.mobile.Support
@@ -173,6 +175,7 @@ fun ResultScreen() {
     var edits by remember { mutableStateOf(0) }  // counts strokes, so undo and redo show what they can do
     var ring by remember { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
     var cleaned by remember { mutableStateOf<Mesh?>(null) }
+    var solidifying by remember { mutableStateOf<Float?>(null) }
     var big by remember { mutableStateOf(false) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Printability.clearCache() } }
     fun leaveClean() { view?.stopEdit(); clean = null; ring = null; stretch = floatArrayOf(1f, 1f, 1f); applied = floatArrayOf(1f, 1f, 1f) }
@@ -519,6 +522,29 @@ fun ResultScreen() {
                 }
                 2 -> {
             PrintSection(print, showThin, busy, baseCut, onBaseCut = { baseCut = it },
+                solidifying = solidifying,
+                onSolidify = {
+                    busy = true; solidifying = 0f
+                    scope.launch {
+                        val base = mesh
+                        runCatching {
+                            withContext(Dispatchers.Default) {
+                                // At most what the print check reads in full, so it judges this very surface.
+                                val limit = minOf(PRINT_CHECK_MAX_TRIANGLES, Limits.maxTriangles(Runtime.getRuntime().maxMemory() shr 20))
+                                Solidify.run(base, base.sizeMm ?: Printability.TARGET_MM, maxTriangles = limit,
+                                    progress = { p -> solidifying = p })
+                            }
+                        }.onSuccess { r ->
+                            AppState.mesh = r.mesh; cleaned = r.mesh; edited = true; showThin = false
+                            Actions.toast(ctx, tr("תוקן להדפסה: המודל סגור והדפנות בעובי {0} מ״מ לפחות. כדי לשמור, לחץ \"שמור שינויים בפרויקט\" בלשונית עריכה.",
+                                "%.1f".format(r.wallMm)))
+                        }.onFailure {
+                            CrashLog.error("solidify", it)
+                            Actions.toast(ctx, tr("התיקון להדפסה נכשל: {0}", it.message))
+                        }
+                        busy = false; solidifying = null
+                    }
+                },
                 onShowThin = { on ->
                     val pm = print
                     if (on && thinPreview == null && pm != null) thinPreview = Printability.thicknessPreview(pm)
@@ -618,7 +644,8 @@ internal fun fieldColors() = OutlinedTextFieldDefaults.colors(
 /** Print-readiness report: size, repairs, watertightness, wall thickness, and print exports. */
 @Composable
 internal fun PrintSection(print: PrintModel?, showThin: Boolean, busy: Boolean, baseCut: Float = 0f,
-                         onBaseCut: (Float) -> Unit = {}, onShowThin: (Boolean) -> Unit, onExport: (ExportFormat) -> Unit) {
+                         onBaseCut: (Float) -> Unit = {}, solidifying: Float? = null, onSolidify: (() -> Unit)? = null,
+                         onShowThin: (Boolean) -> Unit, onExport: (ExportFormat) -> Unit) {
     var cutDraft by remember(baseCut) { mutableFloatStateOf(if (baseCut > 0f) baseCut else 3f) }
     Section(title = tr("הדפסה בתלת־ממד")) {
         if (print == null) {
@@ -644,6 +671,13 @@ internal fun PrintSection(print: PrintModel?, showThin: Boolean, busy: Boolean, 
         PrintRow(wallOk, if (r.minWallMm.isNaN()) tr("עובי דפנות: לא נמדד") else tr("דופן מינימלית: %.1f מ״מ").format(r.minWallMm),
             if (r.thinShare > 0f) tr("%.1f%% מהמשטח דק מ-%.0f מ״מ (באדום)").format(r.thinShare * 100, Printability.THIN_MM)
             else tr("אין אזורים דקים מ-%.0f מ״מ").format(Printability.THIN_MM))
+        // Thin walls and leftover openings: rebuild the model as one closed solid with printable walls.
+        if (onSolidify != null && (!r.watertight || !wallOk)) {
+            GradientButton(solidifying?.let { tr("מתקן להדפסה… {0}%", (it * 100).toInt()) } ?: tr("תיקון להדפסה"),
+                Modifier.fillMaxWidth(), Icons.Rounded.AutoFixHigh, enabled = !busy) { onSolidify() }
+            Text(tr("בונה את המודל מחדש כגוף אחד סגור, עם דפנות של 1.2 מ״מ לפחות. הצביעה החדה מתחלפת בצבע בסיסי."),
+                color = C.Sub, fontSize = 12.sp)
+        }
         ToggleRow(tr("הצג אזורים דקים"), tr("אדום: פחות מ-1 מ״מ · כתום: 1–2 מ״מ"), showThin, onShowThin)
         ToggleRow(tr("בסיס שטוח"), tr("חותך את התחתית כדי שהמודל יעמוד יציב על המגש"), baseCut > 0f) { on -> onBaseCut(if (on) cutDraft else 0f) }
         if (baseCut > 0f) {
