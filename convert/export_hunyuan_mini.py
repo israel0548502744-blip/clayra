@@ -342,6 +342,9 @@ def write_config(pipe, out, variant=""):
             "class": ("ConsistencyFlowMatchEuler (step distilled), " if pipe.consistency else "FlowMatchEuler, ")
                      + "time 0 = noise -> 1 = shape (opposite of TripoSG)",
             "kind": "consistency" if pipe.consistency else "linear",
+            # The app (SgEngine) reads the time direction from this; without it, it guesses from the
+            # "sigmas" text, which only works for the linspace schedule.
+            "ascending": True,
             "sigmas": ("grid of pcm_timesteps points of linspace(0, 1, 1000), see sigma_list" if pipe.consistency
                        else "linspace(0, 1, steps) followed by 1.0"),
             # The exact list for default_steps; with it the app needs no formula. Every step i with

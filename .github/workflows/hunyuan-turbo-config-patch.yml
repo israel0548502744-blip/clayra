@@ -1,0 +1,34 @@
+name: Hunyuan3D-2mini Turbo config patch
+
+# Adds "ascending": true to scheduler in hn_config.json of the turbo packs built before
+# export_hunyuan_mini.py wrote it (the app reads the time direction from it), without rebuilding.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["hunyuan-turbo"]
+    paths: [".github/workflows/hunyuan-turbo-config-patch.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Patch hn_config.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in hunyuan-mini-turbo-v1 hunyuan-mini-turbo512-v1; do
+            mkdir -p $tag && cd $tag
+            gh release download $tag -R ${{ github.repository }} -p hn_config.json --clobber
+            python3 - <<'PY'
+          import json
+          c = json.load(open("hn_config.json"))
+          c["scheduler"]["ascending"] = True
+          json.dump(c, open("hn_config.json", "w"), indent=1)
+          print(c["model"], c["tokens"], c["scheduler"])
+          PY
+            gh release upload $tag hn_config.json -R ${{ github.repository }} --clobber
+            cd ..
+          done
