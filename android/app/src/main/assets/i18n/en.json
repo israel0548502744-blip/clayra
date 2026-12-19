@@ -901,5 +901,9 @@
 "התיקון להדפסה נכשל: {0}": "The print fix failed: {0}",
 "מתקן להדפסה… {0}%": "Fixing for print… {0}%",
 "תיקון להדפסה": "Fix for printing",
-"בונה את המודל מחדש כגוף אחד סגור, עם דפנות של 1.2 מ״מ לפחות. הצביעה החדה מתחלפת בצבע בסיסי.": "Rebuilds the model as one closed solid with walls of at least 1.2 mm. The sharp texture is replaced by base colors."
+"בונה את המודל מחדש כגוף אחד סגור, עם דפנות של 1.2 מ״מ לפחות. הצביעה החדה מתחלפת בצבע בסיסי.": "Rebuilds the model as one closed solid with walls of at least 1.2 mm. The sharp texture is replaced by base colors.",
+"Hunyuan3D-2mini Turbo — ניסיוני": "Hunyuan3D-2mini Turbo — experimental",
+"ניסיוני: Hunyuan בגרסה המהירה של Tencent, 5 צעדים במקום 30. NPU בלבד": "Experimental: Tencent's fast version of Hunyuan, 5 steps instead of 30. NPU only",
+"צורה מדויקת ב-5 צעדים": "Accurate shape in 5 steps",
+"טורבו": "Turbo"
 }

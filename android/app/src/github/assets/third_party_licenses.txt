@@ -12,7 +12,7 @@ Stability AI is not affiliated with, and does not sponsor or endorse, Clayra.
 
 MODELS
 ------
-Hunyuan3D-2mini (image to 3D, download)
+Hunyuan3D-2mini and Hunyuan3D-2mini Turbo (image to 3D, download)
    License: Tencent Hunyuan 3D 2.0 Community License Agreement (full text below)
    https://raw.githubusercontent.com/Tencent-Hunyuan/Hunyuan3D-2/main/LICENSE
    Not licensed, and not offered, in the European Union, the United Kingdom and
@@ -402,7 +402,7 @@ NOTICE FILES
 ---- Hunyuan3D-2mini (Notice) ----
 Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
 
-Modified files: every hn_*.onnx / *_qnn.bin file in this pack was converted from the Hunyuan3D-2mini weights by the developer of Clayra and Sculpzy (split into parts, re-expressed as ONNX graphs, denoiser weights quantized to int8, compiled for the Qualcomm NPU). Powered by Tencent Hunyuan. Tencent is not affiliated with, and does not sponsor or endorse, Clayra or Sculpzy.
+Modified files: every hn_*.onnx / *_qnn.bin file in these packs was converted from the Hunyuan3D-2mini weights (Hunyuan Turbo: the hunyuan3d-dit-v2-mini-turbo and hunyuan3d-vae-v2-mini-turbo weights) by the developer of Clayra and Sculpzy (split into parts, re-expressed as ONNX graphs, denoiser weights quantized to int8, compiled for the Qualcomm NPU). Powered by Tencent Hunyuan. Tencent is not affiliated with, and does not sponsor or endorse, Clayra or Sculpzy.
 The license does not apply in, and this pack may not be used in, the European Union, the United Kingdom or South Korea. Use is subject to the Acceptable Use Policy in hunyuan_LICENSE.txt.
 
 ---- Stable Fast 3D (Notice) ----

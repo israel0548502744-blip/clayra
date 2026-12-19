@@ -167,6 +167,10 @@ enum class Generator(
     HUNYUAN_MINI("hunyuan_mini", "Hunyuan3D-2mini", "ניסיוני: צורה מדויקת ממודל קטן של Tencent, צבעים מהתמונה. NPU בלבד",
         Family.DIFFUSION, "Tencent Hunyuan 3D 2.0 Community License · not affiliated with or endorsed by Tencent", true,
         listOf(Stage.SEGMENT, Stage.ENCODE, Stage.DENOISE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE)),
+    /** The step-distilled Hunyuan3D-2mini (5 denoiser calls instead of 58); the image part is the same files as Hunyuan's. */
+    HUNYUAN_TURBO("hunyuan_turbo", "Hunyuan3D-2mini Turbo", "ניסיוני: Hunyuan בגרסה המהירה של Tencent, 5 צעדים במקום 30. NPU בלבד",
+        Family.DIFFUSION, "Tencent Hunyuan 3D 2.0 Community License · not affiliated with or endorsed by Tencent", true,
+        listOf(Stage.SEGMENT, Stage.ENCODE, Stage.DENOISE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE)),
     SF3D("sf3d", "Stable Fast 3D", "ניסיוני: מהיר, עם צבעים, של Stability AI", Family.TRIPLANE,
         "Stability AI Community License · Powered by Stability AI", true,
         listOf(Stage.LOAD, Stage.SEGMENT, Stage.ENCODE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE));
@@ -177,6 +181,7 @@ enum class Generator(
         TRIPOSR -> ModelStore.MAIN
         TRIPOSG -> ModelStore.TRIPOSG
         HUNYUAN_MINI -> ModelStore.HUNYUAN_MINI
+        HUNYUAN_TURBO -> ModelStore.HUNYUAN_TURBO
         SF3D -> ModelStore.SF3D
     }
 
@@ -190,7 +195,7 @@ enum class Generator(
      * Part of this build. The lab app (BuildConfig.LAB) is a separate app that competes with Tripo,
      * so it carries only the other makers' models, never TripoSR or TripoSG.
      */
-    val inThisApp: Boolean get() = !BuildConfig.LAB || this == HUNYUAN_MINI || this == SF3D
+    val inThisApp: Boolean get() = !BuildConfig.LAB || this == HUNYUAN_MINI || this == HUNYUAN_TURBO || this == SF3D
 
     /** Installed and usable in this build. */
     fun ready(ctx: Context) = inThisApp && (!experimental || !BuildConfig.STORE) && ModelStore.isReady(ctx, pack)
@@ -219,7 +224,7 @@ enum class Generator(
 
     companion object {
         fun available(ctx: Context) = entries.filter { it.ready(ctx) }
-        /** By engine id ("triposr", "triposg", "hunyuan_mini", "sf3d"), any case. */
+        /** By engine id ("triposr", "triposg", "hunyuan_mini", "hunyuan_turbo", "sf3d"), any case. */
         fun byId(id: String?): Generator? = id?.trim()?.let { v -> entries.firstOrNull { it.id.equals(v, ignoreCase = true) || it.name.equals(v, ignoreCase = true) } }
         /** The model a project was made with (its kind), or null for prints and sculpts. */
         fun ofKind(kind: String): Generator? = entries.firstOrNull { it.name == kind }
@@ -235,6 +240,15 @@ class Pack(val key: String, val title: String, val tag: String = ModelStore.RELE
            val match: ((String) -> Boolean)? = null,
            /** Public repos whose release [tag] may hold the pack, tried in order (the first that has it wins). */
            val repos: List<String> = listOf(REPO),
+           /**
+            * A folder of its own under the models folder, for a pack whose file names are the same as another
+            * pack's but whose contents differ (Hunyuan Turbo's "hn_dit0…" beside Hunyuan's). Null = the models folder.
+            */
+           val folder: String? = null,
+           /** Files kept in the models folder itself, byte for byte the same as [sharesWith]'s files of that name. */
+           val shared: (String) -> Boolean = { false },
+           /** Packs that hold the [shared] files too: a finished one's copy is used instead of downloading it again. */
+           val sharesWith: () -> List<Pack> = { emptyList() },
            private val fixed: () -> List<String>) {
     /** The repo the pack's release was last found in (for [ModelStore.links]). */
     @Volatile var home: String = repos.first()
@@ -285,7 +299,16 @@ object ModelStore {
     val HUNYUAN_MINI = Pack("hunyuan_mini", tr("Hunyuan3D-2mini — ניסיוני"), "hunyuan-mini-v1",
         match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_mini")(n) || n.startsWith("hunyuan_")) },
         // Clayra's own release first: it has the graphs for more chips (the SM8750 files are the same).
-        repos = listOf(CLAYRA_REPO, REPO)) { emptyList() }
+        repos = listOf(CLAYRA_REPO, REPO), sharesWith = { listOf(HUNYUAN_TURBO) }, shared = { it.startsWith("hn_dino") }) { emptyList() }
+    /**
+     * Hunyuan3D-2mini Turbo (512 latents, 5 steps): its files have Hunyuan's names ("hn_…") with other
+     * contents, so they go in a folder of their own; the image encoder (hn_dino0-4) is the same files
+     * as Hunyuan's (same weights, checked by sha256) and stays in the models folder for both packs.
+     */
+    val HUNYUAN_TURBO = Pack("hunyuan_turbo", tr("Hunyuan3D-2mini Turbo — ניסיוני"), "hunyuan-mini-turbo512-v1",
+        match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_turbo")(n) || n.startsWith("hunyuan_")) },
+        repos = listOf(CLAYRA_REPO), folder = "hunyuan_turbo", shared = { it.startsWith("hn_dino") },
+        sharesWith = { listOf(HUNYUAN_MINI) }) { emptyList() }
     /** Stable Fast 3D runs only from its NPU graphs: the float ONNX files in the release are left out. */
     val SF3D = Pack("sf3d", tr("Stable Fast 3D — ניסיוני"), "sf3d-v1",
         match = { n -> prefixed("sf3d", "sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") },
@@ -302,6 +325,11 @@ object ModelStore {
     private fun prefs(ctx: Context, pack: Pack) = ctx.getSharedPreferences(pack.key, Context.MODE_PRIVATE)
     private fun dir(ctx: Context) = ctx.getExternalFilesDir("models")!!
     fun file(ctx: Context, name: String) = File(dir(ctx), name)
+    /** Where [pack] keeps [name]: its own folder, or the models folder for its [Pack.shared] files. */
+    fun file(ctx: Context, pack: Pack, name: String): File =
+        if (pack.folder == null || pack.shared(name)) File(dir(ctx), name) else File(File(dir(ctx), pack.folder), name)
+    /** [name] relative to the models folder, as DownloadManager wants it. */
+    private fun subPath(pack: Pack, name: String) = if (pack.folder == null || pack.shared(name)) name else "${pack.folder}/${name}"
 
     /** Reads a [Pack.match] pack's file list back from its prefs (once per process). */
     private fun known(ctx: Context, pack: Pack) {
@@ -323,14 +351,15 @@ object ModelStore {
      */
     fun adoptLocal(ctx: Context, pack: Pack): Boolean {
         known(ctx, pack)
-        val names = matching(pack, dir(ctx).list()?.toList().orEmpty()) ?: pack.files()
-        if (names.isEmpty() || names.any { file(ctx, it).length() <= 0 }) {
+        val here = dir(ctx).list()?.toList().orEmpty() + pack.folder?.let { File(dir(ctx), it).list()?.toList() }.orEmpty()
+        val names = matching(pack, here) ?: pack.files()
+        if (names.isEmpty() || names.any { file(ctx, pack, it).length() <= 0 }) {
             CrashLog.log("QA: ${pack.key} not adopted, files missing (${names.size} found)")
             return false
         }
         if (pack.match != null) setListed(ctx, pack, names)
         val edit = prefs(ctx, pack).edit()
-        names.forEach { edit.putLong("size_${it}", file(ctx, it).length()).remove("id_${it}") }
+        names.forEach { edit.putLong("size_${it}", file(ctx, pack, it).length()).remove("id_${it}") }
         edit.putBoolean("complete", true).apply()
         CrashLog.log("QA: adopted ${pack.key} from ${names.size} local files")
         return true
@@ -373,7 +402,7 @@ object ModelStore {
     }
 
     private fun sizesMatch(ctx: Context, pack: Pack) = pack.files().all { name ->
-        val f = file(ctx, name)
+        val f = file(ctx, pack, name)
         f.exists() && f.length() > 0 && f.length() == prefs(ctx, pack).getLong("size_${name}", -1)
     }
 
@@ -428,13 +457,14 @@ object ModelStore {
                 kept++
                 continue
             }
-            file(ctx, name).delete()
+            file(ctx, pack, name).delete()
+            pack.folder?.let { File(dir(ctx), it).mkdirs() }
             val req = DownloadManager.Request(Uri.parse(asset.url))
                 .setTitle(pack.title)
                 .setDescription(name)
                 // One file of a pack per download: a notice that stays after each one piled up dozens.
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                .setDestinationInExternalFilesDir(ctx, "models", name)
+                .setDestinationInExternalFilesDir(ctx, "models", subPath(pack, name))
                 .setAllowedOverMetered(mobile)
             edit.putLong("size_${name}", asset.size).putLong("id_${name}", dm.enqueue(req))
         }
@@ -454,8 +484,14 @@ object ModelStore {
 
     /** [name] is already on disk from a finished download of the pack this one replaces, with the same size. */
     private fun reusable(ctx: Context, pack: Pack, name: String, size: Long?): Boolean {
+        // A shared file (same name, same bytes) that a finished sibling pack already has in the models folder.
+        if (size != null && pack.shared(name) && pack.sharesWith().any { o ->
+                known(ctx, o)
+                prefs(ctx, o).getBoolean("complete", false) && prefs(ctx, o).getLong("size_${name}", -1) == size && file(ctx, o, name).length() == size
+            }) return true
+        if (pack.folder != null && !pack.shared(name)) return false
         val old = pack.reuse?.takeIf { prefs(ctx, it).getBoolean("complete", false) } ?: return false
-        return size != null && size == prefs(ctx, old).getLong("size_${name}", -1) && file(ctx, name).length() == size
+        return size != null && size == prefs(ctx, old).getLong("size_${name}", -1) && file(ctx, pack, name).length() == size
     }
 
     fun status(ctx: Context, pack: Pack = MAIN): Status {
@@ -553,13 +589,14 @@ object ModelStore {
         val edit = prefs(ctx, pack).edit().putBoolean("complete", false)
         edit.apply()
         val files = pack.files() - keep
+        pack.folder?.let { File(dir(ctx), it).mkdirs() }
         keep.forEach { edit.putLong("size_${it}", expected!!.getValue(it)) }
         files.forEachIndexed { i, name ->
             progress(tr("מעתיק {0}/{1}: {2}", i + 1, files.size, name))
             val (uri, size) = found.getValue(name)
-            cr.openInputStream(uri)!!.use { input -> file(ctx, name).outputStream().use { input.copyTo(it, 1 shl 20) } }
-            if (file(ctx, name).length() != size) {
-                file(ctx, name).delete()
+            cr.openInputStream(uri)!!.use { input -> file(ctx, pack, name).outputStream().use { input.copyTo(it, 1 shl 20) } }
+            if (file(ctx, pack, name).length() != size) {
+                file(ctx, pack, name).delete()
                 return@withContext listOf(name)
             }
             edit.putLong("size_${name}", size)
@@ -585,7 +622,9 @@ object ModelStore {
 
     fun delete(ctx: Context, pack: Pack = MAIN) {
         cancel(ctx, pack)
-        pack.files().forEach { file(ctx, it).delete() }
+        // A shared file stays while a sibling pack that is installed still uses it.
+        pack.files().filterNot { n -> pack.shared(n) && pack.sharesWith().any { o -> o !== pack && isReady(ctx, o) && n in o.files() } }
+            .forEach { file(ctx, pack, it).delete() }
         if (pack === MAIN) ctx.filesDir.listFiles { f -> f.name.endsWith("_qnn_ctx.onnx") }?.forEach { it.delete() }
         prefs(ctx, pack).edit().clear().apply()
         if (pack.match != null) pack.listed = emptyList()
@@ -593,14 +632,16 @@ object ModelStore {
 
     fun sizeOnDisk(ctx: Context, pack: Pack = MAIN): Long {
         known(ctx, pack)
-        return pack.files().sumOf { file(ctx, it).length() }
+        // A shared file is counted once: by the first sibling (by key) that has it installed.
+        return pack.files().filterNot { n -> pack.shared(n) && pack.sharesWith().any { o -> o.key < pack.key && isReady(ctx, o) } }
+            .sumOf { file(ctx, pack, it).length() }
     }
 
     fun describe(ctx: Context) = buildString {
-        for (pack in listOf(MAIN, NPU, TRIPOSG, HUNYUAN_MINI, SF3D) + Extras.all.map { it.pack }) {
+        for (pack in listOf(MAIN, NPU, TRIPOSG, HUNYUAN_MINI, HUNYUAN_TURBO, SF3D) + Extras.all.map { it.pack }) {
             known(ctx, pack)
             append("${pack.key}: ${if (isReady(ctx, pack)) "ready" else "not ready"}")
-            pack.files().forEach { append(", ${it}=${file(ctx, it).length() shr 20}MB/${prefs(ctx, pack).getLong("size_${it}", -1) shr 20}MB") }
+            pack.files().forEach { append(", ${it}=${file(ctx, pack, it).length() shr 20}MB/${prefs(ctx, pack).getLong("size_${it}", -1) shr 20}MB") }
             append("; ")
         }
     }

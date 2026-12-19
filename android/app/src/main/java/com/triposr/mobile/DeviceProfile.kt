@@ -88,6 +88,7 @@ object NpuPacks {
         "triposr" to setOf("sm8750"),
         "triposg" to setOf("sm8750"),
         "hunyuan_mini" to setOf("sm8750", "sm8850", "sm8650", "sm8550"),
+        "hunyuan_turbo" to setOf("sm8750"),
         "sf3d" to setOf("sm8750", "sm8650", "sm8550"),
     )
 
@@ -129,6 +130,10 @@ class ModelSpec(
     val largestGraphMb: Int,
     /** Steps where each part runs: stage name (Stage enum) to "NPU" / "CPU". */
     val backends: List<Pair<String, String>>,
+    /** Denoising steps the pack runs (diffusion models; 0 for the others). */
+    val steps: Int = 0,
+    /** DiT part sizes (MB) in the sm8750 release, for the "parts kept loaded" estimate. */
+    val ditMb: List<Int> = emptyList(),
 )
 
 object ModelSpecs {
@@ -139,7 +144,13 @@ object ModelSpecs {
      */
     val HUNYUAN_MINI = ModelSpec("hunyuan_mini", "Hunyuan3D-2mini", true, 568, listOf(
         "SEGMENT" to "CPU", "ENCODE" to "NPU", "DENOISE" to "NPU", "FIELD" to "NPU",
-        "SURFACE" to "CPU", "COLOR" to "CPU", "TEXTURE" to "CPU"))
+        "SURFACE" to "CPU", "COLOR" to "CPU", "TEXTURE" to "CPU"), steps = 30, ditMb = listOf(199, 194, 180, 183))
+    /**
+     * Hunyuan3D-2mini Turbo (hunyuan-mini-turbo512-v1): the same DINO files as Hunyuan, DiT in 4 parts
+     * (200/195/181/183 MB) run 5 times with the guidance embedded (one call per step), VAE kv 389 MB + query 6 MB.
+     */
+    val HUNYUAN_TURBO = ModelSpec("hunyuan_turbo", "Hunyuan3D-2mini Turbo", true, 568, HUNYUAN_MINI.backends,
+        steps = 5, ditMb = listOf(200, 195, 181, 183))
     /** DiT part sizes (MB) of hunyuan-mini-v1, for the "parts kept loaded" estimate. */
     val HUNYUAN_DIT_MB = listOf(199, 194, 180, 183)
     /** default_steps of hn_config.json: the run always uses the pack's own value. */
@@ -153,7 +164,7 @@ object ModelSpecs {
         "LOAD" to "NPU", "SEGMENT" to "CPU", "ENCODE" to "NPU", "FIELD" to "NPU",
         "SURFACE" to "CPU", "COLOR" to "NPU", "TEXTURE" to "NPU"))
 
-    val LAB = listOf(HUNYUAN_MINI, SF3D)
+    val LAB = listOf(HUNYUAN_MINI, HUNYUAN_TURBO, SF3D)
     fun byId(id: String) = LAB.firstOrNull { it.id == id }
 }
 
@@ -332,11 +343,11 @@ class DeviceProfile(
             texture = 2048
         }
         return ModelPlan(spec.id, block == null, block, reason, spec.backends, grids, texture,
-            if (spec.diffusion) ModelSpecs.HUNYUAN_STEPS else 0, maxTri,
+            spec.steps, maxTri,
             Limits.startRamMb(spec.largestGraphMb), Limits.STORAGE_MB,
             background = "u2netp (CPU), ISNet (CPU) when installed and on",
             smoothing = "Taubin x Settings.smoothStrength (default 3), same on every phone",
-            keptParts = if (spec.diffusion) Limits.keptParts(availRamMb, ModelSpecs.HUNYUAN_DIT_MB) else null,
+            keptParts = if (spec.diffusion) Limits.keptParts(availRamMb, spec.ditMb) else null,
             lowered = if (block == null) lowered else emptyList())
     }
 
@@ -363,7 +374,7 @@ class DeviceProfile(
             tr("אין כרגע מספיק זיכרון פנוי באפליקציה ל-{0} (בשימוש {1} MB מתוך {2} MB). סגור את האפליקציה, פתח אותה שוב ונסה שוב.", spec.label, heapUsedMb, info.heapMaxMb),
             requestedGrid, emptyList())
         if (spec.diffusion) return StartCheck(true, null, Limits.HUNYUAN_GRID,
-            listOf("RAM ${availRamMb} MB free (need ${needRam}), expect ${p.keptParts}/${ModelSpecs.HUNYUAN_DIT_MB.size} DiT parts kept open"))
+            listOf("RAM ${availRamMb} MB free (need ${needRam}), expect ${p.keptParts}/${spec.ditMb.size} DiT parts kept open"))
         val fit = Limits.maxGrid(info.heapMaxMb, heapUsedMb, Limits.SF3D_CODES_MB)
         if (requestedGrid <= fit) return StartCheck(true, null, requestedGrid, listOf("grid ${requestedGrid}³ fits (heap ${heapUsedMb}/${info.heapMaxMb} MB)"))
         return StartCheck(true, tr("רמת הפירוט הורדה ל-{0}³ (במקום {1}³) כדי שלא ייגמר הזיכרון באפליקציה.", fit, requestedGrid), fit,
@@ -382,7 +393,7 @@ class DeviceProfile(
             if (!p.offered) { appendLine("${s.id}: NOT OFFERED (${p.block}) ${p.reason}"); continue }
             appendLine("${s.id}: offered; " + p.backends.joinToString(" ") { "${it.first}=${it.second}" })
             appendLine("  grid ${p.grids.joinToString("/")}, texture ≤${p.textureMax}" +
-                (if (p.steps > 0) ", steps ${p.steps}, DiT parts kept ~${p.keptParts}/${ModelSpecs.HUNYUAN_DIT_MB.size} (keep while ≥${Limits.KEEP_FREE_MB} MB free)" else "") +
+                (if (p.steps > 0) ", steps ${p.steps}, DiT parts kept ~${p.keptParts}/${s.ditMb.size} (keep while ≥${Limits.KEEP_FREE_MB} MB free)" else "") +
                 ", max triangles ${p.maxTriangles}, start needs ${p.startRamMb} MB RAM + ${p.startStorageMb} MB storage")
             appendLine("  background: ${p.background}; smoothing: ${p.smoothing}; lowered: ${p.lowered.ifEmpty { listOf("nothing") }.joinToString()}")
         }

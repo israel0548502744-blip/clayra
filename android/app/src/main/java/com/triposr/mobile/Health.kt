@@ -109,7 +109,7 @@ object Health {
                 is ModelStore.Status.Failed -> report(tr("מודלים"), "${p.title}: ${s.message}")
                 ModelStore.Status.Missing -> {
                     // Half-downloaded files that no longer match: the user sees "download" again.
-                    val partial = p.files().filter { ModelStore.file(ctx, it).exists() }
+                    val partial = p.files().filter { ModelStore.file(ctx, p, it).exists() }
                     if (partial.isNotEmpty() && !ModelStore.isReady(ctx, p)) report(tr("מודלים"),
                         tr("{0}: {1} קבצים קיימים אבל החבילה לא שלמה", p.title, partial.size), Level.WARNING)
                 }

@@ -49,7 +49,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
 
         fun filePrefix(model: Generator) = when (model) {
             Generator.TRIPOSG -> "sg"
-            Generator.HUNYUAN_MINI -> "hn"
+            Generator.HUNYUAN_MINI, Generator.HUNYUAN_TURBO -> "hn"
             else -> model.id
         }
 
@@ -127,8 +127,17 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
             }
         }
 
-        /** Flow-matching sigmas for [steps] steps (shifted linear schedule), plus a final 0; ascending: linspace(0, 1, steps) plus 1. */
-        fun sigmas(steps: Int) = if (ascending) DoubleArray(steps + 1) { i -> if (i >= steps - 1) 1.0 else i.toDouble() / (steps - 1) }
+        /** A schedule given point by point (Hunyuan Turbo's consistency schedule): steps + 1 values. */
+        val sigmaList: DoubleArray? = sched.optJSONArray("sigma_list")?.let { a -> DoubleArray(a.length()) { a.getDouble(it) } }
+
+        /**
+         * Flow-matching sigmas for [steps] steps (shifted linear schedule), plus a final 0; ascending: linspace(0, 1, steps) plus 1.
+         * A pack with [sigmaList] runs exactly that schedule: the model was distilled for its step count.
+         */
+        fun sigmas(steps: Int): DoubleArray = sigmaList?.let { l ->
+            if (l.size != steps + 1) throw IllegalStateException("schedule has ${l.size - 1} steps, asked for ${steps}")
+            l.copyOf()
+        } ?: if (ascending) DoubleArray(steps + 1) { i -> if (i >= steps - 1) 1.0 else i.toDouble() / (steps - 1) }
         else DoubleArray(steps + 1) { i ->
             if (i == steps) 0.0 else (1.0 - i.toDouble() / steps).let { t -> shift * t / (1 + (shift - 1) * t) }
         }
@@ -145,7 +154,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
     private fun g(name: String) = "${prefix}_${name}"
     private val chip = NpuPack.packChip(model.id) ?: throw IllegalStateException(
         if (BuildConfig.LAB) model.unavailableReason(context) ?: tr("{0} צריך מעבד Snapdragon 8 Elite", tag) else tr("{0} צריך מעבד Snapdragon 8 Elite", tag))
-    val config = Config(JSONObject(ModelStore.file(context, if (model == Generator.TRIPOSG) CONFIG else g("config.json")).readText()))
+    val config = Config(JSONObject(ModelStore.file(context, model.pack, if (model == Generator.TRIPOSG) CONFIG else g("config.json")).readText()))
     /** DiT parts in this pack (TripoSG: always [DIT_PARTS]). */
     private val nParts = config.parts.size
     private val dinoGraphs = config.dinoParts.ifEmpty { listOf(g("dino")) }
@@ -171,10 +180,10 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
 
     private val activity = context.getSystemService(android.app.ActivityManager::class.java)
     private fun freeMb() = android.app.ActivityManager.MemoryInfo().also { activity.getMemoryInfo(it) }.availMem shr 20
-    private fun partMb(graph: String) = ModelStore.file(context, "${graph}_${chip}_ctx_qnn.bin").length() shr 20
+    private fun partMb(graph: String) = ModelStore.file(context, model.pack, "${graph}_${chip}_ctx_qnn.bin").length() shr 20
 
     private fun open(graph: String): OrtSession {
-        val f = ModelStore.file(context, "${graph}_${chip}_ctx.onnx")
+        val f = ModelStore.file(context, model.pack, "${graph}_${chip}_ctx.onnx")
         if (!f.exists()) throw IllegalStateException(tr("חבילת {0} לא הורדה ({1})", tag, f.name))
         val opts = OrtSession.SessionOptions()
         opts.addQnn(TripoEngine.qnnOptions(Backend.NPU))
@@ -198,7 +207,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         var failed: String? = null
         try {
             for (g in graphs) {
-                val size = ModelStore.file(context, "${g}_${chip}_ctx_qnn.bin").length() shr 20
+                val size = ModelStore.file(context, model.pack, "${g}_${chip}_ctx_qnn.bin").length() shr 20
                 if (freeMb() - size < MIN_FREE_MB) { line("${g} (${size} MB): not tried, only ${freeMb()} MB RAM free"); break }
                 val r = runCatching { open(g) }
                 r.onSuccess { open += it; line("${g} (${size} MB): OK, ${open.size} open, free ${freeMb()} MB") }
