@@ -88,7 +88,7 @@ object NpuPacks {
         "triposr" to setOf("sm8750"),
         "triposg" to setOf("sm8750"),
         "hunyuan_mini" to setOf("sm8750", "sm8850", "sm8650", "sm8550"),
-        "hunyuan_turbo" to setOf("sm8750"),
+        "hunyuan_turbo" to setOf("sm8750", "sm8850", "sm8650", "sm8550"),
         "sf3d" to setOf("sm8750", "sm8650", "sm8550"),
     )
 

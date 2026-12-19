@@ -107,11 +107,10 @@ class DeviceProfileTest {
         val p = s25Ultra.plan(t)
         assertTrue(p.reason ?: "", p.offered); assertEquals(5, p.steps); assertEquals(4, p.keptParts)
         assertEquals("sm8750", s25Ultra.packChip("hunyuan_turbo"))
-        // Only the 8 Elite pack exists so far: the other Snapdragons say which chip has it.
-        for (ph in listOf(s24Snap, s23, s26)) {
+        // Packs for the same chips as Hunyuan: 8 Gen 3, 8 Gen 2 and 8 Elite Gen 5 too.
+        for ((ph, chip) in listOf(s24Snap to "sm8650", s23 to "sm8550", s26 to "sm8850")) {
             val q = ph.plan(t)
-            assertEquals(ph.info.model, Block.NO_PACK, q.block)
-            assertTrue(q.reason!!, q.reason!!.contains("Snapdragon 8 Elite"))
+            assertTrue("${ph.info.model}: ${q.reason}", q.offered); assertEquals(chip, ph.packChip("hunyuan_turbo"))
         }
     }
 
