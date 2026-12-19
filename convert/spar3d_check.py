@@ -218,12 +218,17 @@ def run_pack(args):
     image = ex.load_image(args.image, size, mods).numpy()
     so = ort.SessionOptions()
     so.intra_op_num_threads = os.cpu_count()
+    so.enable_cpu_mem_arena = False
     sess = {}
 
-    def s(f):
-        if f not in sess:
-            sess[f] = ort.InferenceSession(os.path.join(args.pack, f), so, providers=["CPUExecutionProvider"])
-        return sess[f]
+    def s(f, keep=False):
+        """Opens a graph; only the denoiser parts stay open (the app also keeps one model part at a time)."""
+        if f in sess:
+            return sess[f]
+        x = ort.InferenceSession(os.path.join(args.pack, f), so, providers=["CPUExecutionProvider"])
+        if keep:
+            sess[f] = x
+        return x
     times = {}
     t0 = time.time()
     pd = conf["point_diffusion"]
@@ -235,7 +240,7 @@ def run_pack(args):
     def denoise(x_norm, t_freq, c):
         env = {"x_norm": x_norm, "t_freq": t_freq, "cond": np.ascontiguousarray(c, np.float32)}
         for part in pd["denoiser_parts"]:
-            ss = s(part["file"])
+            ss = s(part["file"], keep=True)
             res = ss.run(None, {k: env[k] for k in part["inputs"]})
             env.update({part["outputs"][o.name]: r for o, r in zip(ss.get_outputs(), res)})
         return env["eps"]
@@ -244,6 +249,7 @@ def run_pack(args):
     t0 = time.time()
     pc = ex.run_pdiff_numpy(denoise, cond, const["uncond"], pd["schedule"], noise)
     times["sampler"] = time.time() - t0
+    sess.clear()
     t0 = time.time()
     env = {"image": image, "pc": pc[None], "triplane": const["triplane"]}
     for part in conf["encoder_parts"]:
