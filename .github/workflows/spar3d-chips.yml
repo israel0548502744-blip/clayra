@@ -1,0 +1,73 @@
+name: SPAR3D for more chips
+
+# Compiles the float32 SPAR3D graphs already in the spar3d-v1 release (made by build-spar3d.yml)
+# for more Snapdragon chips, and adds the compiled files to the same release.
+# Chips as name:soc_model:htp_arch (see docs/NPU_NEW_MODELS.md).
+on:
+  push:
+    branches: [spar3d]
+    paths: [".github/workflows/spar3d-chips.yml"]
+
+permissions:
+  contents: write
+
+env:
+  PACK_TAG: spar3d-v1
+  CHIPS: "sm8650:57:75 sm8550:43:73 sm8850:87:81"
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        chip: ["sm8650:57:75", "sm8550:43:73", "sm8850:87:81"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          if sudo mkdir -p /mnt/w && sudo chown $USER /mnt/w; then W=/mnt/w; else W=$RUNNER_TEMP/w; mkdir -p $W; fi
+          echo "W=$W" >> $GITHUB_ENV
+          df -h $W
+
+      - name: Download the float32 graphs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p $W/pack
+          gh release download $PACK_TAG -D $W/pack -p 'spar3d_*.onnx'
+          rm -f $W/pack/*_ctx.onnx
+          ls -la $W/pack
+
+      - name: Compile
+        run: |
+          pip install onnxruntime-qnn==2.7.0 onnxruntime==1.29.0
+          IFS=: read -r name soc arch <<< "${{ matrix.chip }}"
+          echo "NAME=$name" >> $GITHUB_ENV
+          mkdir -p $W/npu
+          R=$W/npu/spar3d_npu_report_$name.txt
+          echo "SPAR3D NPU compile report ($(date -u +%F), onnxruntime-qnn 2.7.0 = QAIRT 2.51), $name soc $soc v$arch" > $R
+          for m in $W/pack/*.onnx; do
+            b=$(basename $m)
+            if /usr/bin/time -f "%e s, %M KB peak" -o $W/t.txt python convert/compile_npu.py "$m" $W/npu --suffix _$name --soc-model $soc --htp-arch $arch > $W/log.txt 2>&1; then
+              echo "OK    $name $b  $(cat $W/t.txt)  $(du -m $W/npu/${b%.onnx}_${name}_ctx_qnn.bin | cut -f1) MB" >> $R
+            else
+              echo "FAIL  $name $b  $(grep -o 'Error.*' $W/log.txt | head -1 | cut -c1-200)" >> $R
+            fi
+            tail -2 $W/log.txt
+          done
+          cat $R
+          cat $R >> $GITHUB_STEP_SUMMARY
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in $W/npu/*; do gh release upload $PACK_TAG "$f" --clobber; done
