@@ -63,7 +63,7 @@ jobs:
           python - <<'EOF'
           import os
           from huggingface_hub import snapshot_download
-          name, variant, vae, lat, steps = os.environ["SETTING"].split(":")
+          name, variant, vae, *_ = os.environ["SETTING"].split(":")
           pats = [f"{variant}/config.yaml", f"{variant}/model.fp16.safetensors"] + ([f"{vae}/config.yaml", f"{vae}/model.fp16.safetensors"] if vae else [])
           snapshot_download(os.environ["REPO_ID"], local_dir="/mnt/w/weights", allow_patterns=pats)
           EOF

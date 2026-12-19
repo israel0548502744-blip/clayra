@@ -1,9 +1,9 @@
-name: Hunyuan3D-2mini Turbo (test pack + comparison)
+name: Hunyuan3D-2mini Turbo (test pack)
 
 # Converts Hunyuan3D-2mini-Turbo (Tencent, step distilled, 5 steps, FlashVDM decoder) into NPU
 # graphs for the Snapdragon 8 Elite (SM8750) the same way the regular hunyuan-mini-v1 pack was
 # made (convert/export_hunyuan_mini.py + quantize_hunyuan_mini.py + compile_npu.py), and compares
-# it on the CPU with the regular model on the same pictures (convert/hn_turbo_compare.py).
+# it on the CPU with the regular model in hunyuan-turbo-compare.yml.
 #
 # LICENSE: Tencent Hunyuan 3D 2.0 Community License (same as hunyuan-mini-v1): not valid in the
 # EU, UK or South Korea; the license text and a Notice file go with every copy (uploaded with
@@ -13,7 +13,7 @@ on:
   push:
     branches: ["hunyuan-turbo"]
     paths: ["convert/export_hunyuan_mini.py", "convert/hn_model.py", "convert/quantize_hunyuan_mini.py",
-            "convert/hn_turbo_compare.py", ".github/workflows/hunyuan-turbo.yml"]
+            ".github/workflows/hunyuan-turbo.yml"]
 
 permissions:
   contents: write
@@ -31,77 +31,6 @@ env:
   ISNET: https://github.com/israel0548502744-blip/makeo3d-public/releases/download/extras-v1/isnet_general.onnx
 
 jobs:
-  compare:
-    runs-on: ubuntu-latest
-    timeout-minutes: 330
-    strategy:
-      fail-fast: false
-      matrix:
-        setting:
-          - "regular:hunyuan3d-dit-v2-mini::0:30"
-          - "turbo:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:0:5"
-          - "turbo1024:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:1024:5"
-          - "turbo512:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Disk and swap
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
-          sudo mkdir -p /mnt/w && sudo chown $USER /mnt/w
-          avail=$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9); sw=$(( avail > 36 ? 16 : avail - 20 ))
-          if [ "$sw" -ge 4 ]; then sudo fallocate -l ${sw}G /mnt/swap && sudo chmod 600 /mnt/swap && sudo mkswap /mnt/swap && sudo swapon /mnt/swap; fi
-          free -g; df -h / /mnt; nproc
-      - name: Install
-        run: |
-          pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install "numpy<2" onnx onnxruntime==1.29.0 transformers==4.46.3 huggingface_hub safetensors pyyaml \
-            scipy pillow scikit-image trimesh rtree
-      - name: Fetch weights
-        run: |
-          python - <<'EOF'
-          import os
-          from huggingface_hub import snapshot_download
-          name, variant, vae, lat, steps = os.environ["SETTING"].split(":")
-          pats = [f"{variant}/config.yaml", f"{variant}/model.fp16.safetensors"] + ([f"{vae}/config.yaml", f"{vae}/model.fp16.safetensors"] if vae else [])
-          snapshot_download(os.environ["REPO_ID"], local_dir="/mnt/w/weights", allow_patterns=pats)
-          EOF
-          du -sh /mnt/w/weights/*; for f in /mnt/w/weights/*/config.yaml; do echo "== $f"; cat $f; done
-        env:
-          SETTING: ${{ matrix.setting }}
-      - name: Test pictures (TripoSG examples, MIT) and background remover
-        run: |
-          mkdir -p /mnt/w/img
-          curl -fsSL "$EXAMPLES" | python -c "import json,sys; [print(f['download_url']) for f in sorted(json.load(sys.stdin), key=lambda f: f['name']) if f['name'].lower().endswith(('.png','.jpg','.jpeg','.webp'))]" > /mnt/w/img/list.txt
-          cat /mnt/w/img/list.txt
-          # the regular pack's reference picture + two more (first and fifth in name order)
-          for u in $(grep -E "hjswed" /mnt/w/img/list.txt) $(sed -n '1p;5p' /mnt/w/img/list.txt); do curl -fsSL -o /mnt/w/img/$(basename "$u") "$u"; done
-          curl -fsSL -o /mnt/w/isnet.onnx "$ISNET"
-          ls -la /mnt/w/img
-      - name: Compare on the CPU (app algorithm)
-        run: |
-          set -o pipefail
-          n=$(echo "${{ matrix.setting }}" | cut -d: -f1)
-          imgs=$(ls /mnt/w/img/*.png /mnt/w/img/*.jpg /mnt/w/img/*.webp 2>/dev/null | paste -sd,)
-          HN_QUERY_CHUNK=4096 /usr/bin/time -f "%e s, %M KB peak" python convert/hn_turbo_compare.py --weights /mnt/w/weights \
-            --images "$imgs" --isnet /mnt/w/isnet.onnx --out /mnt/w/cmp_$n --settings "${{ matrix.setting }}"
-      - name: Publish test results (pictures, meshes, timings)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          n=$(echo "${{ matrix.setting }}" | cut -d: -f1)
-          gh release view $TEST_TAG >/dev/null 2>&1 || gh release create $TEST_TAG --prerelease --latest=false \
-            --title "Hunyuan3D-2mini Turbo test results" --notes "CPU comparison of Hunyuan3D-2mini regular vs Turbo (test only, Tencent Hunyuan 3D 2.0 Community License)." \
-            || gh release view $TEST_TAG >/dev/null
-          mkdir -p /mnt/w/up && cd /mnt/w/cmp_$n
-          cp compare.json /mnt/w/up/${n}_compare.json
-          for d in */; do t=${d%/}; [ -d "$t/$n" ] || continue
-            cp $t/$n/render.png /mnt/w/up/${n}_${t}_render.png; cp $t/$n/reference.glb /mnt/w/up/${n}_${t}.glb
-            cp $t/$n/reference_input.png /mnt/w/up/input_${t}.png; done
-          gh release upload $TEST_TAG /mnt/w/up/* --clobber -R ${{ github.repository }}
-
   pack:
     runs-on: ubuntu-latest
     timeout-minutes: 330
