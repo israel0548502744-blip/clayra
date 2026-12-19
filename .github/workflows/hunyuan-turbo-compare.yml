@@ -37,10 +37,10 @@ jobs:
       fail-fast: false
       matrix:
         setting:
-          - "regular:hunyuan3d-dit-v2-mini::0:30"
-          - "turbo:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:0:5"
-          - "turbo1024:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:1024:5"
-          - "turbo512:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5"
+          # the turbo checkpoint's own image size is 1022 (5330 image tokens, run 50510366417 has
+          # regular / turbo / turbo1024 / turbo512 at that size); these use the regular 518 (1370)
+          - "turbo518:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:0:5:518"
+          - "turbo518_1024:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:1024:5:518"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

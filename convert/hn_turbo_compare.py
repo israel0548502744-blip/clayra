@@ -5,8 +5,9 @@ For every setting: the CPU reference of export_hunyuan_mini.py (image encoder, s
 decoder, coarse-to-fine surface), per-stage CPU times (timing.json) and a picture of the mesh
 from two sides. At the end one sheet per picture puts all settings side by side.
 
-A setting is name:variant:vae:latents:steps (empty vae = the decoder inside the checkpoint,
-latents 0 = the checkpoint's own number), e.g.
+A setting is name:variant:vae:latents:steps[:dino_size] (empty vae = the decoder inside the checkpoint,
+latents 0 = the checkpoint's own number; dino_size overrides the image encoder's input size:
+the turbo checkpoint asks for 1022 (5330 image tokens), the regular one for 518 (1370)), e.g.
   regular:hunyuan3d-dit-v2-mini::0:30
   turbo:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:0:5
 
@@ -82,12 +83,16 @@ def main():
     images = a.images.split(",")
     report = {}
     for s in a.settings.split(","):
-        name, variant, vae, lat, steps = s.split(":")
+        name, variant, vae, lat, steps, *rest = s.split(":")
         pipe = eh.load_pipeline(a.weights, variant, vae or None)
         if int(lat):
             pipe.n_latents = int(lat)
+        if rest and int(rest[0]):
+            pipe.image_size = int(rest[0])
+            pipe.cond_tokens = (pipe.image_size // 14) ** 2 + 1
         steps = int(steps) or pipe.default_steps
         print(f"=== {name}: {variant} vae={vae or 'checkpoint'} latents={pipe.n_latents} steps={steps} "
+              f"image size {pipe.image_size} ({pipe.cond_tokens} tokens) "
               f"guidance={'embedded' if pipe.guidance_embed else 'cfg'} consistency={pipe.consistency}", flush=True)
         print("decoder config:", {k: v for k, v in pipe.vcfg.items() if not isinstance(v, dict)}, flush=True)
         for img in images:
@@ -99,7 +104,8 @@ def main():
                 t = json.load(f)
             st = mesh_stats(os.path.join(d, "reference.glb"))
             render(os.path.join(d, "reference.glb")).save(os.path.join(d, "render.png"))
-            report.setdefault(tag, {})[name] = {"timing": t, "mesh": st, "steps": steps, "latents": pipe.n_latents}
+            report.setdefault(tag, {})[name] = {"timing": t, "mesh": st, "steps": steps, "latents": pipe.n_latents,
+                                                "image_tokens": pipe.cond_tokens}
             print(name, tag, json.dumps(report[tag][name]), flush=True)
         del pipe
         gc.collect()
@@ -118,7 +124,7 @@ def main():
             t = by[name]["timing"]
             dit = t.get("dit_call", {})
             q = t.get("query_chunk", {})
-            ImageDraw.Draw(row).text((6, 6), f"{name}: {by[name]['steps']} steps, {by[name]['latents']} latents, "
+            ImageDraw.Draw(row).text((6, 6), f"{name}: {by[name]['steps']} steps, {by[name]['latents']} latents, {by[name]['image_tokens']} img tokens, "
                                      f"denoiser calls {dit.get('calls')} = {dit.get('total_s')} s CPU, "
                                      f"decoder {q.get('total_s')} s CPU, faces {by[name]['mesh']['faces']}", fill=(0, 0, 0))
             rows.append(row)
