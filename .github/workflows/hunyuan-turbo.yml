@@ -38,6 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         parts: ["config,vae", "dit0", "dit1", "dit2", "dit3"]
+        latents: ["512", "1024"]
     env:
       # Phone setting chosen from the CPU comparison (hunyuan-turbo-compare.yml, Dec 19): image
       # encoder at the regular 518 (1370 tokens; the weights are the regular mini's, so the
@@ -45,14 +46,16 @@ jobs:
       # 3072 at 1022 = 8402 denoiser tokens cost more than it saves). The decoder attends over
       # 1024 latents with 8 heads, so 8192 points per call keep its attention matrix at the
       # regular pack's size (16384 points x 512 latents x 16 heads).
-      # Second build (hunyuan-mini-turbo512-v1): 512 latents, the regular pack's exact denoiser
-      # shapes (known to load on the S25 Ultra), 3x less CPU work than 1024 in the comparison and
-      # no visible quality loss on the two test pictures. Run 50513508035 built the 1024 pack.
-      HN_LATENTS: "512"
+      # Two builds: 512 latents (hunyuan-mini-turbo512-v1, the regular pack's exact denoiser shapes,
+      # 3x less CPU work than 1024, no visible quality loss in the comparison) and 1024 latents
+      # (hunyuan-mini-turbo-v1).
+      HN_LATENTS: ${{ matrix.latents }}
       HN_DINO_SIZE: "518"
       HN_DINO_FROM: "hunyuan-mini-v1"
-      HN_QUERY_CHUNK: "16384"
-      PACK_TAG: hunyuan-mini-turbo512-v1
+      HN_QUERY_CHUNK: ${{ matrix.latents == '512' && '16384' || '8192' }}
+      PACK_TAG: ${{ matrix.latents == '512' && 'hunyuan-mini-turbo512-v1' || 'hunyuan-mini-turbo-v1' }}
+      # name:soc_model:htp_arch, the same ids as hunyuan-packs.yml (8 Elite, 8 Gen 3, 8 Gen 2, 8 Elite Gen 5)
+      CHIPS: "sm8750:69:79 sm8650:57:75 sm8550:43:73 sm8850:87:81"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -125,14 +128,17 @@ jobs:
               --variant "$TURBO" --vae "$TURBO_VAE" --out /mnt/w/onnx --parts "$p"
           fi
           ls -la /mnt/w/onnx
-      - name: Compile for the NPU (Snapdragon 8 Elite, SM8750)
+      - name: Compile for the NPU (every chip in CHIPS)
         run: |
           pip install onnxruntime-qnn==2.7.0 onnxruntime==1.29.0
           set -o pipefail
           mkdir -p /mnt/w/npu
           (while true; do echo "mem: $(free -m | awk '/Mem/{print $3"MB used, "$7"MB avail"}') swap: $(free -m | awk '/Swap/{print $3"MB"}')"; sleep 60; done) &
-          for m in /mnt/w/onnx/hn_*.onnx; do
-            /usr/bin/time -f "%e s, %M KB peak" python convert/compile_npu.py "$m" /mnt/w/npu --suffix _sm8750 --soc-model 69 --htp-arch 79 2>&1 | tail -5
+          for c in $CHIPS; do
+            IFS=: read -r name soc arch <<< "$c"
+            for m in /mnt/w/onnx/hn_*.onnx; do
+              /usr/bin/time -f "%e s, %M KB peak" python convert/compile_npu.py "$m" /mnt/w/npu --suffix _$name --soc-model $soc --htp-arch $arch 2>&1 | tail -5
+            done
           done
           cp /mnt/w/onnx/*.json /mnt/w/npu/ 2>/dev/null || true
           ls -la /mnt/w/npu
@@ -154,8 +160,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd /mnt/w/npu
-          for i in 0 1 2 3 4; do for e in _ctx.onnx _ctx_qnn.bin; do
-            gh release download $HN_DINO_FROM -R ${{ github.repository }} -p "hn_dino${i}_sm8750${e}" --clobber; done; done
+          for c in $CHIPS; do name=${c%%:*}
+            for i in 0 1 2 3 4; do for e in _ctx.onnx _ctx_qnn.bin; do
+              gh release download $HN_DINO_FROM -R ${{ github.repository }} -p "hn_dino${i}_${name}${e}" --clobber; done; done; done
           ls -la hn_dino*
       - name: Publish
         env:
@@ -163,6 +170,6 @@ jobs:
         run: |
           gh release view $PACK_TAG >/dev/null 2>&1 || gh release create $PACK_TAG --prerelease --latest=false \
             --title "Hunyuan3D-2mini Turbo NPU pack (test)" \
-            --notes "Hunyuan3D-2mini-Turbo (5 steps, $HN_LATENTS latents, image encoder at 518, FlashVDM decoder) converted for the Snapdragon 8 Elite NPU, engine hunyuan_mini. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea. Not tested on a phone yet. The image encoder parts (hn_dino*) are copies of hunyuan-mini-v1's (same weights)." \
+            --notes "Hunyuan3D-2mini-Turbo (5 steps, $HN_LATENTS latents, image encoder at 518, FlashVDM decoder) converted for the Snapdragon NPU (8 Elite, 8 Gen 3, 8 Gen 2, 8 Elite Gen 5), engine hunyuan_mini. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea. Not tested on a phone yet. The image encoder parts (hn_dino*) are copies of hunyuan-mini-v1's (same weights)." \
             || gh release view $PACK_TAG >/dev/null
           gh release upload $PACK_TAG /mnt/w/npu/* --clobber
