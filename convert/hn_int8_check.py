@@ -21,6 +21,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import export_hunyuan_mini as eh  # noqa: E402
+from hn_turbo_compare import render  # noqa: E402
 
 
 class OrtParts:
@@ -72,6 +73,28 @@ def occupancy(pipe, lat, res=128):
     return np.concatenate(out) < 0   # negated logit: negative = inside
 
 
+def mesh(pipe, lat, path):
+    """Same surface extraction as the CPU reference (coarse grid, refined near the surface)."""
+    from skimage import measure
+    import trimesh
+    with torch.no_grad():
+        kv = eh.VaeKv(pipe)(lat)
+    q = eh.VaeQuery(pipe)
+
+    def query(p):
+        res = []
+        for s in range(0, len(p), eh.QUERY_CHUNK):
+            e = torch.from_numpy(eh.point_embed(p[None, s:s + eh.QUERY_CHUNK], pipe.vcfg["num_freqs"]))
+            with torch.no_grad():
+                res.append(q(kv, e)[0, :, 0].numpy())
+        return np.concatenate(res)
+
+    vals, r = eh.extract(query)
+    v, f, _, _ = measure.marching_cubes(-vals, 0.0)
+    v = v / r * 2 * eh.BOUNDS - eh.BOUNDS
+    trimesh.Trimesh(v, f).export(path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--weights", required=True)
@@ -107,8 +130,9 @@ def main():
         for name, lat in lats.items():
             d = os.path.join(a.out, tag, name)
             os.makedirs(d, exist_ok=True)
-            # mesh through the regular reference path, starting from these latents
             np.save(os.path.join(d, "latents.npy"), lat.numpy())
+            mesh(pipe, lat, os.path.join(d, "mesh.glb"))
+            render(os.path.join(d, "mesh.glb")).save(os.path.join(a.out, f"int8check_{tag}_{name}.png"))
         report[tag] = res
         print(tag, json.dumps(res), flush=True)
     with open(os.path.join(a.out, "int8_check.json"), "w") as f:

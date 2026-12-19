@@ -8,6 +8,7 @@ on:
   push:
     branches: ["hunyuan-turbo"]
     paths: ["convert/hn_int8_check.py", ".github/workflows/hunyuan-turbo-int8.yml"]
+# (also installs rtree for the renders)
 
 permissions:
   contents: write
@@ -44,7 +45,7 @@ jobs:
         run: |
           pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
           pip install "numpy<2" onnx onnxruntime==1.29.0 transformers==4.46.3 huggingface_hub safetensors pyyaml \
-            scipy pillow scikit-image trimesh
+            scipy pillow scikit-image trimesh rtree
       - name: Fetch weights
         run: |
           python -c "import os; from huggingface_hub import snapshot_download; t=os.environ['TURBO']; v=os.environ['TURBO_VAE']; snapshot_download(os.environ['REPO_ID'], local_dir='/mnt/w/weights', allow_patterns=[f'{t}/config.yaml', f'{t}/model.fp16.safetensors', f'{v}/config.yaml', f'{v}/model.fp16.safetensors'])"
@@ -69,7 +70,7 @@ jobs:
           ls -la /mnt/w/onnx
       - name: Float vs int8 from the same noise
         run: |
-          imgs=$(find /mnt/w/img -maxdepth 1 -type f \( -name "hjswed*" -o -name "uegvsd*" -o -name "0.*" \) | sort | paste -sd,)
+          imgs=$(find /mnt/w/img -maxdepth 1 -type f \( -name "hjswed*" -o -name "uegvsd*" -o -name "2.*" \) | sort | paste -sd,)
           python convert/hn_int8_check.py --weights /mnt/w/weights --variant "$TURBO" --vae "$TURBO_VAE" \
             --onnx /mnt/w/onnx --images "$imgs" --isnet /mnt/w/isnet.onnx --out /mnt/w/int8
           cat /mnt/w/int8/int8_check.json
@@ -78,4 +79,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp /mnt/w/int8/int8_check.json /mnt/w/turbo512_int8_check.json
-          gh release upload $TEST_TAG /mnt/w/turbo512_int8_check.json --clobber
+          gh release upload $TEST_TAG /mnt/w/turbo512_int8_check.json /mnt/w/int8/int8check_*.png --clobber
