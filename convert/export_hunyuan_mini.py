@@ -97,6 +97,10 @@ class Pipe:
 def load_pipeline(weights, variant, vae_folder=None):
     den, dec, dino, cfg, vcfg = hn_model.load(weights, variant, vae_folder)
     size = int(cfg["conditioner"]["params"]["main_image_encoder"]["kwargs"].get("image_size", 518))
+    # The turbo checkpoint asks for 1022 (5330 image tokens); its image encoder weights are the
+    # regular mini's (same sha256), so HN_DINO_SIZE=518 lets it reuse the regular pack's hn_dino*.
+    if os.environ.get("HN_DINO_SIZE"):
+        size = int(os.environ["HN_DINO_SIZE"])
     return Pipe(den, dec, dino, cfg, vcfg, size)
 
 
@@ -322,6 +326,8 @@ def write_config(pipe, out, variant=""):
         "graphs": [f"hn_dino{i}" for i in range(len(dparts))] + [f"hn_dit{i}" for i in range(len(tparts))]
                   + ["hn_vae_kv", "hn_vae_query"],
         "tokens": pipe.n_latents,
+        # Where the hn_dino* graphs come from when this pack has none of its own (same weights).
+        "dino_pack": os.environ.get("HN_DINO_FROM") or None,
         "latent_channels": pipe.channels,
         "width": int(den["hidden_size"]),
         "cond_tokens": pipe.cond_tokens,

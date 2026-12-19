@@ -39,10 +39,16 @@ jobs:
       matrix:
         parts: ["config,vae", "dit0", "dit1", "dit2", "dit3"]
     env:
-      # 3072 latents: the decoder's attention over the latent set is 6x longer than the regular
-      # pack's, so 2048 points per call keep the attention matrix below the regular pack's
-      # (16384 x 512).
-      HN_QUERY_CHUNK: "2048"
+      # Phone setting chosen from the CPU comparison (hunyuan-turbo-compare.yml, Dec 19): image
+      # encoder at the regular 518 (1370 tokens; the weights are the regular mini's, so the
+      # hn_dino* graphs of hunyuan-mini-v1 are reused) and 1024 latents (the checkpoint's own
+      # 3072 at 1022 = 8402 denoiser tokens cost more than it saves). The decoder attends over
+      # 1024 latents with 8 heads, so 8192 points per call keep its attention matrix at the
+      # regular pack's size (16384 points x 512 latents x 16 heads).
+      HN_LATENTS: "1024"
+      HN_DINO_SIZE: "518"
+      HN_DINO_FROM: "hunyuan-mini-v1"
+      HN_QUERY_CHUNK: "8192"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -138,12 +144,21 @@ jobs:
           The license does not apply in, and this pack may not be used in, the European Union, the United Kingdom or South Korea. Use is subject to the Acceptable Use Policy in hunyuan_LICENSE.txt.
           EOF
           sed -i 's/^          //' /mnt/w/npu/hunyuan_Notice.txt
+      - name: Image encoder graphs from hunyuan-mini-v1 (identical weights, same 518 input)
+        if: matrix.parts == 'config,vae'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /mnt/w/npu
+          for i in 0 1 2 3 4; do for e in _ctx.onnx _ctx_qnn.bin; do
+            gh release download $HN_DINO_FROM -p "hn_dino${i}_sm8750${e}" --clobber; done; done
+          ls -la hn_dino*
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view $PACK_TAG >/dev/null 2>&1 || gh release create $PACK_TAG --prerelease --latest=false \
             --title "Hunyuan3D-2mini Turbo NPU pack (test)" \
-            --notes "Hunyuan3D-2mini-Turbo (5 steps, 3072 latents, FlashVDM decoder) converted for the Snapdragon 8 Elite NPU, engine hunyuan_mini. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea. Not tested on a phone yet. The image encoder parts (hn_dino*) are not in this pack if they are identical to hunyuan-mini-v1." \
+            --notes "Hunyuan3D-2mini-Turbo (5 steps, 1024 latents, image encoder at 518, FlashVDM decoder) converted for the Snapdragon 8 Elite NPU, engine hunyuan_mini. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea. Not tested on a phone yet. The image encoder parts (hn_dino*) are copies of hunyuan-mini-v1's (same weights)." \
             || gh release view $PACK_TAG >/dev/null
           gh release upload $PACK_TAG /mnt/w/npu/* --clobber
