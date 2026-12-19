@@ -1,0 +1,220 @@
+name: Hunyuan3D-2mini Turbo (test pack + comparison)
+
+# Converts Hunyuan3D-2mini-Turbo (Tencent, step distilled, 5 steps, FlashVDM decoder) into NPU
+# graphs for the Snapdragon 8 Elite (SM8750) the same way the regular hunyuan-mini-v1 pack was
+# made (convert/export_hunyuan_mini.py + quantize_hunyuan_mini.py + compile_npu.py), and compares
+# it on the CPU with the regular model on the same pictures (convert/hn_turbo_compare.py).
+#
+# LICENSE: Tencent Hunyuan 3D 2.0 Community License (same as hunyuan-mini-v1): not valid in the
+# EU, UK or South Korea; the license text and a Notice file go with every copy (uploaded with
+# the pack). Only the weights and config files of the Hugging Face model repository are used.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["hunyuan-turbo"]
+    paths: ["convert/export_hunyuan_mini.py", "convert/hn_model.py", "convert/quantize_hunyuan_mini.py",
+            "convert/hn_turbo_compare.py", ".github/workflows/hunyuan-turbo.yml"]
+
+permissions:
+  contents: write
+
+env:
+  REPO_ID: tencent/Hunyuan3D-2mini
+  TURBO: hunyuan3d-dit-v2-mini-turbo
+  TURBO_VAE: hunyuan3d-vae-v2-mini-turbo
+  REGULAR: hunyuan3d-dit-v2-mini
+  PACK_TAG: hunyuan-mini-turbo-v1
+  TEST_TAG: hunyuan-turbo-test
+  HN_DINO_LAYERS_PER_PART: "8"
+  HN_DIT_SPLIT: "4,8,16"
+  EXAMPLES: https://api.github.com/repos/VAST-AI-Research/TripoSG/contents/assets/example_data?ref=fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c
+  ISNET: https://github.com/israel0548502744-blip/makeo3d-public/releases/download/extras-v1/isnet_general.onnx
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        setting:
+          - "regular:hunyuan3d-dit-v2-mini::0:30"
+          - "turbo:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:0:5"
+          - "turbo1024:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:1024:5"
+          - "turbo512:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Disk and swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo mkdir -p /mnt/w && sudo chown $USER /mnt/w
+          avail=$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9); sw=$(( avail > 36 ? 16 : avail - 20 ))
+          if [ "$sw" -ge 4 ]; then sudo fallocate -l ${sw}G /mnt/swap && sudo chmod 600 /mnt/swap && sudo mkswap /mnt/swap && sudo swapon /mnt/swap; fi
+          free -g; df -h / /mnt; nproc
+      - name: Install
+        run: |
+          pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" onnx onnxruntime==1.29.0 transformers==4.46.3 huggingface_hub safetensors pyyaml \
+            scipy pillow scikit-image trimesh rtree
+      - name: Fetch weights
+        run: |
+          python - <<'EOF'
+          import os
+          from huggingface_hub import snapshot_download
+          name, variant, vae, lat, steps = os.environ["SETTING"].split(":")
+          pats = [f"{variant}/config.yaml", f"{variant}/model.fp16.safetensors"] + ([f"{vae}/config.yaml", f"{vae}/model.fp16.safetensors"] if vae else [])
+          snapshot_download(os.environ["REPO_ID"], local_dir="/mnt/w/weights", allow_patterns=pats)
+          EOF
+          du -sh /mnt/w/weights/*; for f in /mnt/w/weights/*/config.yaml; do echo "== $f"; cat $f; done
+        env:
+          SETTING: ${{ matrix.setting }}
+      - name: Test pictures (TripoSG examples, MIT) and background remover
+        run: |
+          mkdir -p /mnt/w/img
+          curl -fsSL "$EXAMPLES" | python -c "import json,sys; [print(f['download_url']) for f in sorted(json.load(sys.stdin), key=lambda f: f['name']) if f['name'].lower().endswith(('.png','.jpg','.jpeg','.webp'))]" > /mnt/w/img/list.txt
+          cat /mnt/w/img/list.txt
+          # the regular pack's reference picture + two more (first and fifth in name order)
+          for u in $(grep -E "hjswed" /mnt/w/img/list.txt) $(sed -n '1p;5p' /mnt/w/img/list.txt); do curl -fsSL -o /mnt/w/img/$(basename "$u") "$u"; done
+          curl -fsSL -o /mnt/w/isnet.onnx "$ISNET"
+          ls -la /mnt/w/img
+      - name: Compare on the CPU (app algorithm)
+        run: |
+          set -o pipefail
+          n=$(echo "${{ matrix.setting }}" | cut -d: -f1)
+          imgs=$(ls /mnt/w/img/*.png /mnt/w/img/*.jpg /mnt/w/img/*.webp 2>/dev/null | paste -sd,)
+          HN_QUERY_CHUNK=4096 /usr/bin/time -f "%e s, %M KB peak" python convert/hn_turbo_compare.py --weights /mnt/w/weights \
+            --images "$imgs" --isnet /mnt/w/isnet.onnx --out /mnt/w/cmp_$n --settings "${{ matrix.setting }}"
+      - name: Publish test results (pictures, meshes, timings)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(echo "${{ matrix.setting }}" | cut -d: -f1)
+          gh release view $TEST_TAG >/dev/null 2>&1 || gh release create $TEST_TAG --prerelease --latest=false \
+            --title "Hunyuan3D-2mini Turbo test results" --notes "CPU comparison of Hunyuan3D-2mini regular vs Turbo (test only, Tencent Hunyuan 3D 2.0 Community License)." \
+            || gh release view $TEST_TAG >/dev/null
+          mkdir -p /mnt/w/up && cd /mnt/w/cmp_$n
+          cp compare.json /mnt/w/up/${n}_compare.json
+          for d in */; do t=${d%/}; [ -d "$t/$n" ] || continue
+            cp $t/$n/render.png /mnt/w/up/${n}_${t}_render.png; cp $t/$n/reference.glb /mnt/w/up/${n}_${t}.glb
+            cp $t/$n/reference_input.png /mnt/w/up/input_${t}.png; done
+          gh release upload $TEST_TAG /mnt/w/up/* --clobber -R ${{ github.repository }}
+
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        parts: ["config,vae", "dit0", "dit1", "dit2", "dit3"]
+    env:
+      # 3072 latents: the decoder's attention over the latent set is 6x longer than the regular
+      # pack's, so 2048 points per call keep the attention matrix below the regular pack's
+      # (16384 x 512).
+      HN_QUERY_CHUNK: "2048"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Disk and swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo mkdir -p /mnt/w && sudo chown $USER /mnt/w
+          avail=$(df --output=avail -BG /mnt | tail -1 | tr -dc 0-9); sw=$(( avail > 40 ? 20 : avail - 20 ))
+          if [ "$sw" -ge 4 ]; then sudo fallocate -l ${sw}G /mnt/swap && sudo chmod 600 /mnt/swap && sudo mkswap /mnt/swap && sudo swapon /mnt/swap; fi
+          free -g; df -h / /mnt
+      - name: Install
+        run: |
+          pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" onnx onnxruntime==1.29.0 transformers==4.46.3 huggingface_hub safetensors pyyaml \
+            scipy pillow scikit-image trimesh
+      - name: Fetch weights and config (Tencent Hunyuan 3D 2.0 Community License)
+        run: |
+          python - <<'EOF'
+          import os
+          from huggingface_hub import snapshot_download
+          t, v, r = os.environ["TURBO"], os.environ["TURBO_VAE"], os.environ["REGULAR"]
+          pats = [f"{t}/config.yaml", f"{t}/model.fp16.safetensors", f"{v}/config.yaml", f"{v}/model.fp16.safetensors",
+                  "LICENSE", "NOTICE", "README.md"]
+          if os.environ["PARTS"] == "config,vae":   # to check whether the image encoder is the regular one
+              pats += [f"{r}/config.yaml", f"{r}/model.fp16.safetensors"]
+          snapshot_download(os.environ["REPO_ID"], local_dir="/mnt/w/weights", allow_patterns=pats)
+          EOF
+          du -sh /mnt/w/weights/*
+        env:
+          PARTS: ${{ matrix.parts }}
+      - name: Is the image encoder the same as in the regular pack?
+        if: matrix.parts == 'config,vae'
+        run: |
+          python - <<'EOF'
+          import hashlib
+          from safetensors import safe_open
+          def digest(p, prefix):
+              h = hashlib.sha256(); n = 0
+              with safe_open(p, framework="np") as f:
+                  for k in sorted(f.keys()):
+                      if k.startswith(prefix):
+                          h.update(k.encode()); h.update(f.get_tensor(k).tobytes()); n += 1
+              return h.hexdigest(), n
+          W = "/mnt/w/weights"
+          for pre in ("conditioner.", "vae."):
+              a = digest(f"{W}/hunyuan3d-dit-v2-mini/model.fp16.safetensors", pre)
+              b = digest(f"{W}/hunyuan3d-dit-v2-mini-turbo/model.fp16.safetensors", pre)
+              print(f"{pre} regular {a} turbo {b} SAME={a == b}")
+          EOF
+      - name: Calibration pictures and background remover
+        if: startsWith(matrix.parts, 'dit')
+        run: |
+          mkdir -p /mnt/w/img
+          curl -fsSL "$EXAMPLES" | python -c "import json,sys; [print(f['download_url']) for f in sorted(json.load(sys.stdin), key=lambda f: f['name']) if f['name'].lower().endswith(('.png','.jpg','.jpeg','.webp'))]" > /mnt/w/img/list.txt
+          i=0; while read -r u; do curl -fsSL -o /mnt/w/img/$i.${u##*.} "$u"; i=$((i+1)); [ $i -ge 5 ] && break; done < /mnt/w/img/list.txt
+          curl -fsSL -o /mnt/w/isnet.onnx "$ISNET"
+          ls -la /mnt/w/img
+      - name: Export (and quantize) with checks against PyTorch
+        run: |
+          set -o pipefail
+          p="${{ matrix.parts }}"
+          if [[ "$p" == dit* ]]; then
+            imgs=$(ls /mnt/w/img/3.* /mnt/w/img/4.* | paste -sd,)
+            /usr/bin/time -f "%e s, %M KB peak" python convert/quantize_hunyuan_mini.py --weights /mnt/w/weights \
+              --variant "$TURBO" --part "${p#dit}" --images "$imgs" --isnet /mnt/w/isnet.onnx --steps 0 --out /mnt/w/onnx
+          else
+            /usr/bin/time -f "%e s, %M KB peak" python convert/export_hunyuan_mini.py --weights /mnt/w/weights \
+              --variant "$TURBO" --vae "$TURBO_VAE" --out /mnt/w/onnx --parts "$p"
+          fi
+          ls -la /mnt/w/onnx
+      - name: Compile for the NPU (Snapdragon 8 Elite, SM8750)
+        run: |
+          pip install onnxruntime-qnn==2.7.0 onnxruntime==1.29.0
+          set -o pipefail
+          mkdir -p /mnt/w/npu
+          (while true; do echo "mem: $(free -m | awk '/Mem/{print $3"MB used, "$7"MB avail"}') swap: $(free -m | awk '/Swap/{print $3"MB"}')"; sleep 60; done) &
+          for m in /mnt/w/onnx/hn_*.onnx; do
+            /usr/bin/time -f "%e s, %M KB peak" python convert/compile_npu.py "$m" /mnt/w/npu --suffix _sm8750 --soc-model 69 --htp-arch 79 2>&1 | tail -5
+          done
+          cp /mnt/w/onnx/*.json /mnt/w/npu/ 2>/dev/null || true
+          ls -la /mnt/w/npu
+      - name: License files that must go with the weights
+        if: matrix.parts == 'config,vae'
+        run: |
+          cp /mnt/w/weights/LICENSE /mnt/w/npu/hunyuan_LICENSE.txt
+          [ -f /mnt/w/weights/NOTICE ] && cp /mnt/w/weights/NOTICE /mnt/w/npu/hunyuan_THIRD_PARTY_NOTICE.txt || true
+          cat > /mnt/w/npu/hunyuan_Notice.txt <<'EOF'
+          Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
+
+          Modified files: every hn_*.onnx / *_qnn.bin file in this pack was converted from the Hunyuan3D-2mini-Turbo weights (hunyuan3d-dit-v2-mini-turbo, hunyuan3d-vae-v2-mini-turbo) by the Clayra project (split into parts, re-expressed as ONNX graphs, denoiser weights quantized to int8, compiled for the Qualcomm NPU). Powered by Tencent Hunyuan. Tencent is not affiliated with, and does not sponsor or endorse, Clayra.
+          The license does not apply in, and this pack may not be used in, the European Union, the United Kingdom or South Korea. Use is subject to the Acceptable Use Policy in hunyuan_LICENSE.txt.
+          EOF
+          sed -i 's/^          //' /mnt/w/npu/hunyuan_Notice.txt
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $PACK_TAG >/dev/null 2>&1 || gh release create $PACK_TAG --prerelease --latest=false \
+            --title "Hunyuan3D-2mini Turbo NPU pack (test)" \
+            --notes "Hunyuan3D-2mini-Turbo (5 steps, 3072 latents, FlashVDM decoder) converted for the Snapdragon 8 Elite NPU, engine hunyuan_mini. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea. Not tested on a phone yet. The image encoder parts (hn_dino*) are not in this pack if they are identical to hunyuan-mini-v1." \
+            || gh release view $PACK_TAG >/dev/null
+          gh release upload $PACK_TAG /mnt/w/npu/* --clobber

@@ -1,0 +1,135 @@
+"""Hunyuan3D-2mini regular vs turbo on the CPU: the app's algorithm, same pictures, same seed.
+TEST ONLY (Tencent Hunyuan 3D 2.0 Community License, see export_hunyuan_mini.py).
+
+For every setting: the CPU reference of export_hunyuan_mini.py (image encoder, sampling loop,
+decoder, coarse-to-fine surface), per-stage CPU times (timing.json) and a picture of the mesh
+from two sides. At the end one sheet per picture puts all settings side by side.
+
+A setting is name:variant:vae:latents:steps (empty vae = the decoder inside the checkpoint,
+latents 0 = the checkpoint's own number), e.g.
+  regular:hunyuan3d-dit-v2-mini::0:30
+  turbo:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:0:5
+
+  python hn_turbo_compare.py --weights W --images a.png,b.png --isnet isnet.onnx --out out --settings "..."
+"""
+import argparse
+import gc
+import json
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import export_hunyuan_mini as eh  # noqa: E402
+
+
+def render(mesh_path, size=384, views=((35, 20), (125, 20))):
+    """Software render (orthographic z-buffer of dense surface samples, Lambert shading)."""
+    import trimesh
+    from PIL import Image
+    m = trimesh.load(mesh_path, force="mesh")
+    if len(m.faces) == 0:
+        return Image.new("RGB", (size * len(views), size), (40, 0, 0))
+    pts, fi = trimesh.sample.sample_surface_even(m, 1_500_000) if len(m.faces) > 0 else (None, None)
+    nrm = m.face_normals[fi]
+    out = []
+    for az, el in views:
+        a, e = np.radians(az), np.radians(el)
+        rot_y = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+        rot_x = np.array([[1, 0, 0], [0, np.cos(e), -np.sin(e)], [0, np.sin(e), np.cos(e)]])
+        r = rot_x @ rot_y
+        p = pts @ r.T
+        n = nrm @ r.T
+        xy = ((p[:, :2] / 1.05) * 0.5 + 0.5) * (size - 1)
+        ix, iy = xy[:, 0].astype(int), (size - 1 - xy[:, 1]).astype(int)
+        ok = (ix >= 0) & (ix < size) & (iy >= 0) & (iy < size)
+        ix, iy, z, n = ix[ok], iy[ok], p[ok, 2], n[ok]
+        order = np.argsort(z)  # far first, near overwrite (camera looks down -z)
+        img = np.full((size, size, 3), 245, np.float32)
+        light = np.array([0.4, 0.5, 0.75])
+        light /= np.linalg.norm(light)
+        shade = 0.25 + 0.75 * np.abs(n @ light)
+        col = np.stack([shade * 205, shade * 120, shade * 80], 1)
+        img[iy[order], ix[order]] = col[order]
+        out.append(Image.fromarray(img.clip(0, 255).astype(np.uint8)))
+    sheet = Image.new("RGB", (size * len(out), size), (255, 255, 255))
+    for k, im in enumerate(out):
+        sheet.paste(im, (k * size, 0))
+    return sheet
+
+
+def mesh_stats(path):
+    import trimesh
+    m = trimesh.load(path, force="mesh")
+    parts = m.split(only_watertight=False)
+    big = max(parts, key=lambda c: len(c.faces)) if len(parts) else m
+    return {"vertices": int(len(m.vertices)), "faces": int(len(m.faces)), "watertight": bool(m.is_watertight),
+            "components": int(len(parts)), "largest_component_faces_share": round(len(big.faces) / max(1, len(m.faces)), 3),
+            "extent": [round(float(x), 3) for x in m.extents]}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--weights", required=True)
+    ap.add_argument("--images", required=True)
+    ap.add_argument("--isnet")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--settings", required=True, help="comma-separated name:variant:vae:latents:steps")
+    ap.add_argument("--seed", type=int, default=0)
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    images = a.images.split(",")
+    report = {}
+    for s in a.settings.split(","):
+        name, variant, vae, lat, steps = s.split(":")
+        pipe = eh.load_pipeline(a.weights, variant, vae or None)
+        if int(lat):
+            pipe.n_latents = int(lat)
+        steps = int(steps) or pipe.default_steps
+        print(f"=== {name}: {variant} vae={vae or 'checkpoint'} latents={pipe.n_latents} steps={steps} "
+              f"guidance={'embedded' if pipe.guidance_embed else 'cfg'} consistency={pipe.consistency}", flush=True)
+        print("decoder config:", {k: v for k, v in pipe.vcfg.items() if not isinstance(v, dict)}, flush=True)
+        for img in images:
+            tag = os.path.splitext(os.path.basename(img))[0]
+            d = os.path.join(a.out, tag, name)
+            os.makedirs(d, exist_ok=True)
+            eh.reference(pipe, img, steps, d, a.isnet, a.seed)
+            with open(os.path.join(d, "timing.json")) as f:
+                t = json.load(f)
+            st = mesh_stats(os.path.join(d, "reference.glb"))
+            render(os.path.join(d, "reference.glb")).save(os.path.join(d, "render.png"))
+            report.setdefault(tag, {})[name] = {"timing": t, "mesh": st, "steps": steps, "latents": pipe.n_latents}
+            print(name, tag, json.dumps(report[tag][name]), flush=True)
+        del pipe
+        gc.collect()
+    with open(os.path.join(a.out, "compare.json"), "w") as f:
+        json.dump(report, f, indent=1)
+    # One sheet per picture: input on the left, then every setting (two views each).
+    from PIL import Image, ImageDraw
+    for tag, by in report.items():
+        rows = []
+        inp = Image.open(os.path.join(a.out, tag, next(iter(by)), "reference_input.png")).convert("RGB").resize((384, 384))
+        for name in by:
+            r = Image.open(os.path.join(a.out, tag, name, "render.png"))
+            row = Image.new("RGB", (384 + r.width, 384 + 28), (255, 255, 255))
+            row.paste(inp, (0, 28))
+            row.paste(r, (384, 28))
+            t = by[name]["timing"]
+            dit = t.get("dit_call", {})
+            q = t.get("query_chunk", {})
+            ImageDraw.Draw(row).text((6, 6), f"{name}: {by[name]['steps']} steps, {by[name]['latents']} latents, "
+                                     f"denoiser calls {dit.get('calls')} = {dit.get('total_s')} s CPU, "
+                                     f"decoder {q.get('total_s')} s CPU, faces {by[name]['mesh']['faces']}", fill=(0, 0, 0))
+            rows.append(row)
+        sheet = Image.new("RGB", (max(r.width for r in rows), sum(r.height for r in rows)), (255, 255, 255))
+        y = 0
+        for r in rows:
+            sheet.paste(r, (0, y))
+            y += r.height
+        sheet.save(os.path.join(a.out, f"sheet_{tag}.png"))
+    print(json.dumps(report, indent=1), flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -24,14 +24,15 @@ from quantize_triposg import quantize  # noqa: E402
 def calibration_inputs(pipe, part, images, isnet, steps):
     parts = [eh.DitPart(pipe, lo, hi) for lo, hi in eh.dit_ranges(pipe)]
     names = parts[part].input_names()
-    sig = eh.sigmas_for(steps)
+    sig = eh.sigmas_for(steps, pipe)
     feeds = []
     for k, image in enumerate(images):
         cond, _ = eh.encode(pipe, image, isnet)
         branches = [cond] if pipe.guidance_embed else [cond, torch.zeros_like(cond)]
         g = [torch.from_numpy(eh.time_sin([eh.GUIDANCE]))] if pipe.guidance_embed else []
         lat = torch.from_numpy(np.random.default_rng(k).standard_normal((1, pipe.n_latents, pipe.channels)).astype(np.float32))
-        for i in range(steps - 1):
+        run = eh.denoise_steps(sig)
+        for n, i in enumerate(run):
             temb = torch.from_numpy(eh.time_sin([sig[i]]))
             v = []
             for c in branches:
@@ -41,7 +42,7 @@ def calibration_inputs(pipe, part, images, isnet, steps):
                 v.append(eh.run_chain(parts, head))
             vel = v[0] if len(v) == 1 else v[1] + eh.GUIDANCE * (v[0] - v[1])
             lat = lat + float(sig[i + 1] - sig[i]) * vel
-            print(f"  calibration image {k + 1}/{len(images)} step {i + 1}/{steps - 1}", flush=True)
+            print(f"  calibration image {k + 1}/{len(images)} step {n + 1}/{len(run)}", flush=True)
     return feeds
 
 
@@ -52,7 +53,7 @@ def main():
     ap.add_argument("--part", type=int, required=True)
     ap.add_argument("--images", required=True, help="comma-separated calibration pictures")
     ap.add_argument("--isnet")
-    ap.add_argument("--steps", type=int, default=8)
+    ap.add_argument("--steps", type=int, default=8, help="0 = the variant's default (turbo: 5)")
     ap.add_argument("--per-channel", type=int, default=1)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -61,6 +62,8 @@ def main():
     os.makedirs(tmp, exist_ok=True)
     torch.manual_seed(0)
     pipe = eh.load_pipeline(a.weights, a.variant)
+    if a.steps <= 0:
+        a.steps = pipe.default_steps
     pipe.dec = None  # not needed here
     feeds = calibration_inputs(pipe, a.part, a.images.split(","), a.isnet, a.steps)
     print(f"{len(feeds)} calibration samples", flush=True)
