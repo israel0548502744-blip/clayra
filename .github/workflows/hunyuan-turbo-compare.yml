@@ -85,7 +85,7 @@ jobs:
         run: |
           set -o pipefail
           n=$(echo "${{ matrix.setting }}" | cut -d: -f1)
-          imgs=$(ls /mnt/w/img/*.png /mnt/w/img/*.jpg /mnt/w/img/*.webp 2>/dev/null | paste -sd,)
+          imgs=$(find /mnt/w/img -maxdepth 1 -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.webp" \) | sort | paste -sd,); echo "pictures: $imgs"
           HN_QUERY_CHUNK=4096 /usr/bin/time -f "%e s, %M KB peak" python convert/hn_turbo_compare.py --weights /mnt/w/weights \
             --images "$imgs" --isnet /mnt/w/isnet.onnx --out /mnt/w/cmp_$n --settings "${{ matrix.setting }}"
       - name: Publish test results (pictures, meshes, timings)
