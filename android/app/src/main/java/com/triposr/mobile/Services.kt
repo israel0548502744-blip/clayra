@@ -296,7 +296,7 @@ object ModelStore {
     }
     /** Hunyuan's graphs are named "hn_…" (export_hunyuan_mini.py); its license files "hunyuan_…" go with them.
      *  The CPU reference outputs ("hn_ref_…") stay in the release. */
-    val HUNYUAN_MINI = Pack("hunyuan_mini", tr("Hunyuan3D-2mini — ניסיוני"), "hunyuan-mini-v1",
+    val HUNYUAN_MINI: Pack = Pack("hunyuan_mini", tr("Hunyuan3D-2mini — ניסיוני"), "hunyuan-mini-v1",
         match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_mini")(n) || n.startsWith("hunyuan_")) },
         // Clayra's own release first: it has the graphs for more chips (the SM8750 files are the same).
         repos = listOf(CLAYRA_REPO, REPO), sharesWith = { listOf(HUNYUAN_TURBO) }, shared = { it.startsWith("hn_dino") }) { emptyList() }
@@ -305,7 +305,7 @@ object ModelStore {
      * contents, so they go in a folder of their own; the image encoder (hn_dino0-4) is the same files
      * as Hunyuan's (same weights, checked by sha256) and stays in the models folder for both packs.
      */
-    val HUNYUAN_TURBO = Pack("hunyuan_turbo", tr("Hunyuan3D-2mini Turbo — ניסיוני"), "hunyuan-mini-turbo512-v1",
+    val HUNYUAN_TURBO: Pack = Pack("hunyuan_turbo", tr("Hunyuan3D-2mini Turbo — ניסיוני"), "hunyuan-mini-turbo512-v1",
         match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_turbo")(n) || n.startsWith("hunyuan_")) },
         repos = listOf(CLAYRA_REPO), folder = "hunyuan_turbo", shared = { it.startsWith("hn_dino") },
         sharesWith = { listOf(HUNYUAN_MINI) }) { emptyList() }
