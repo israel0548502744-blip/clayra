@@ -45,10 +45,14 @@ jobs:
       # 3072 at 1022 = 8402 denoiser tokens cost more than it saves). The decoder attends over
       # 1024 latents with 8 heads, so 8192 points per call keep its attention matrix at the
       # regular pack's size (16384 points x 512 latents x 16 heads).
-      HN_LATENTS: "1024"
+      # Second build (hunyuan-mini-turbo512-v1): 512 latents, the regular pack's exact denoiser
+      # shapes (known to load on the S25 Ultra), 3x less CPU work than 1024 in the comparison and
+      # no visible quality loss on the two test pictures. Run 50513508035 built the 1024 pack.
+      HN_LATENTS: "512"
       HN_DINO_SIZE: "518"
       HN_DINO_FROM: "hunyuan-mini-v1"
-      HN_QUERY_CHUNK: "8192"
+      HN_QUERY_CHUNK: "16384"
+      PACK_TAG: hunyuan-mini-turbo512-v1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -159,6 +163,6 @@ jobs:
         run: |
           gh release view $PACK_TAG >/dev/null 2>&1 || gh release create $PACK_TAG --prerelease --latest=false \
             --title "Hunyuan3D-2mini Turbo NPU pack (test)" \
-            --notes "Hunyuan3D-2mini-Turbo (5 steps, 1024 latents, image encoder at 518, FlashVDM decoder) converted for the Snapdragon 8 Elite NPU, engine hunyuan_mini. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea. Not tested on a phone yet. The image encoder parts (hn_dino*) are copies of hunyuan-mini-v1's (same weights)." \
+            --notes "Hunyuan3D-2mini-Turbo (5 steps, $HN_LATENTS latents, image encoder at 518, FlashVDM decoder) converted for the Snapdragon 8 Elite NPU, engine hunyuan_mini. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea. Not tested on a phone yet. The image encoder parts (hn_dino*) are copies of hunyuan-mini-v1's (same weights)." \
             || gh release view $PACK_TAG >/dev/null
           gh release upload $PACK_TAG /mnt/w/npu/* --clobber
