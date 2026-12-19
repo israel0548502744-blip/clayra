@@ -151,7 +151,7 @@ jobs:
         run: |
           cd /mnt/w/npu
           for i in 0 1 2 3 4; do for e in _ctx.onnx _ctx_qnn.bin; do
-            gh release download $HN_DINO_FROM -p "hn_dino${i}_sm8750${e}" --clobber; done; done
+            gh release download $HN_DINO_FROM -R ${{ github.repository }} -p "hn_dino${i}_sm8750${e}" --clobber; done; done
           ls -la hn_dino*
       - name: Publish
         env:
