@@ -105,7 +105,7 @@ object Settings {
     /** Bake a texture (sharp colors) instead of only per-vertex colors. On by default. */
     /** Version of the terms the user accepted (0 = never). Bump TERMS_VERSION when they change. */
     /** Clayra (LAB) added the third-party models section, so its users accept the terms again. */
-    val TERMS_VERSION = if (BuildConfig.LAB) 5 else 4
+    val TERMS_VERSION = if (BuildConfig.LAB) 6 else 4
     fun termsAccepted(ctx: Context) = prefs(ctx).getInt("terms_version", 0) >= TERMS_VERSION
     fun acceptTerms(ctx: Context) = prefs(ctx).edit().putInt("terms_version", TERMS_VERSION).apply()
 
@@ -173,7 +173,11 @@ enum class Generator(
         listOf(Stage.SEGMENT, Stage.ENCODE, Stage.DENOISE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE)),
     SF3D("sf3d", "Stable Fast 3D", "ניסיוני: מהיר, עם צבעים, של Stability AI", Family.TRIPLANE,
         "Stability AI Community License · Powered by Stability AI", true,
-        listOf(Stage.LOAD, Stage.SEGMENT, Stage.ENCODE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE));
+        listOf(Stage.LOAD, Stage.SEGMENT, Stage.ENCODE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE)),
+    /** Stable Fast 3D's successor: a point cloud of the whole object (back included) first, then SF3D's chain. */
+    SPAR3D("spar3d", "SPAR3D", "ניסיוני: היורש של Stable Fast 3D, משלים טוב יותר את הצד האחורי. של Stability AI", Family.TRIPLANE,
+        "Stability AI Community License · Powered by Stability AI", true,
+        listOf(Stage.LOAD, Stage.SEGMENT, Stage.DENOISE, Stage.ENCODE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE));
 
     val hint: String get() = tr(hintHe)
 
@@ -183,6 +187,7 @@ enum class Generator(
         HUNYUAN_MINI -> ModelStore.HUNYUAN_MINI
         HUNYUAN_TURBO -> ModelStore.HUNYUAN_TURBO
         SF3D -> ModelStore.SF3D
+        SPAR3D -> ModelStore.SPAR3D
     }
 
     /** Runs only on the NPU, with graphs compiled for this chip. */
@@ -195,7 +200,7 @@ enum class Generator(
      * Part of this build. The lab app (BuildConfig.LAB) is a separate app that competes with Tripo,
      * so it carries only the other makers' models, never TripoSR or TripoSG.
      */
-    val inThisApp: Boolean get() = !BuildConfig.LAB || this == HUNYUAN_MINI || this == HUNYUAN_TURBO || this == SF3D
+    val inThisApp: Boolean get() = !BuildConfig.LAB || this == HUNYUAN_MINI || this == HUNYUAN_TURBO || this == SF3D || this == SPAR3D
 
     /** Installed and usable in this build. */
     fun ready(ctx: Context) = inThisApp && (!experimental || !BuildConfig.STORE) && ModelStore.isReady(ctx, pack)
@@ -224,7 +229,7 @@ enum class Generator(
 
     companion object {
         fun available(ctx: Context) = entries.filter { it.ready(ctx) }
-        /** By engine id ("triposr", "triposg", "hunyuan_mini", "hunyuan_turbo", "sf3d"), any case. */
+        /** By engine id ("triposr", "triposg", "hunyuan_mini", "hunyuan_turbo", "sf3d", "spar3d"), any case. */
         fun byId(id: String?): Generator? = id?.trim()?.let { v -> entries.firstOrNull { it.id.equals(v, ignoreCase = true) || it.name.equals(v, ignoreCase = true) } }
         /** The model a project was made with (its kind), or null for prints and sculpts. */
         fun ofKind(kind: String): Generator? = entries.firstOrNull { it.name == kind }
@@ -313,6 +318,11 @@ object ModelStore {
     val SF3D = Pack("sf3d", tr("Stable Fast 3D — ניסיוני"), "sf3d-v1",
         match = { n -> prefixed("sf3d", "sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") },
         repos = listOf(REPO, CLAYRA_REPO)) { emptyList() }
+    /** SPAR3D: its NPU graphs and the files the app reads; the float ONNX files and the release's checks stay behind. */
+    val SPAR3D = Pack("spar3d", tr("SPAR3D — ניסיוני"), "spar3d-v1",
+        match = { n -> prefixed("spar3d", "spar3d")(n) && ("_ctx" in n || n in SPAR3D_FILES) },
+        repos = listOf(CLAYRA_REPO)) { emptyList() }
+    private val SPAR3D_FILES = setOf("spar3d_config.json", "spar3d_triplane0.bin", "spar3d_uncond.bin", "spar3d_LICENSE.md", "spar3d_NOTICE.txt")
 
     sealed interface Status {
         data object Missing : Status
@@ -638,7 +648,7 @@ object ModelStore {
     }
 
     fun describe(ctx: Context) = buildString {
-        for (pack in listOf(MAIN, NPU, TRIPOSG, HUNYUAN_MINI, HUNYUAN_TURBO, SF3D) + Extras.all.map { it.pack }) {
+        for (pack in listOf(MAIN, NPU, TRIPOSG, HUNYUAN_MINI, HUNYUAN_TURBO, SF3D, SPAR3D) + Extras.all.map { it.pack }) {
             known(ctx, pack)
             append("${pack.key}: ${if (isReady(ctx, pack)) "ready" else "not ready"}")
             pack.files().forEach { append(", ${it}=${file(ctx, pack, it).length() shr 20}MB/${prefs(ctx, pack).getLong("size_${it}", -1) shr 20}MB") }

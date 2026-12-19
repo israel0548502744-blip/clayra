@@ -30,10 +30,10 @@
 
 6. מודלים של צד שלישי והכללים שלהם
 האפליקציה מורידה ומפעילה בטלפון מודלים של חברות אחרות. כל מודל כפוף לרישיון שלו. הנוסח המלא של כל רישיון, יחד עם הודעות זכויות היוצרים, נמצא באפליקציה (הגדרות ← משפטי ← רישיונות קוד פתוח), ואפשר גם להוריד אותו מהקישורים כאן:
-- Hunyuan3D-2mini של Tencent: רישיון Tencent Hunyuan 3D 2.0 Community License.
+- Hunyuan3D-2mini של Tencent (גם בגרסת Turbo): רישיון Tencent Hunyuan 3D 2.0 Community License.
   https://raw.githubusercontent.com/Tencent-Hunyuan/Hunyuan3D-2/main/LICENSE
   Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
-- Stable Fast 3D של Stability AI: רישיון Stability AI Community License. Powered by Stability AI.
+- Stable Fast 3D ו-SPAR3D של Stability AI: רישיון Stability AI Community License. Powered by Stability AI.
   https://stability.ai/community-license-agreement
   מדיניות השימוש המקובל של Stability AI: https://stability.ai/use-policy
 - ספריות ההרצה על ה-NPU של Qualcomm (Qualcomm AI Engine Direct) כפופות לרישיון של Qualcomm:
@@ -45,7 +45,7 @@ Tencent, ‏Stability AI ו-Qualcomm אינן קשורות לאפליקציה, �
 ב. אסור להשתמש ב-Hunyuan3D-2mini, בתוצרים שלו או בתוצאות שלו כדי לשפר מודל בינה מלאכותית אחר.
 ג. השימוש ב-Hunyuan3D-2mini כפוף למדיניות השימוש המקובל של Tencent (נספח A ברישיון, בנוסח המלא באפליקציה). בין השאר אסור להשתמש בו: בניגוד לחוק; כדי לפגוע בעצמך או באחרים, או להפיץ תוצרים שלו כדי לפגוע; כדי לעקוף אמצעי בטיחות; כדי לנצל או לפגוע בקטינים; ליצירת מידע כוזב שנועד לפגוע או להשפיע על בחירות; ליצירת מעורבות מזויפת ברשת, כמו ביקורות מזויפות; להשמצה או הטרדה; ליצירת נוזקות; ליצירת מידע אישי מזהה כדי לפגוע; להתחזות לאדם בלי רשות; לקבלת החלטות אוטומטיות בעלות סיכון גבוה על בטיחות, זכויות או רווחה של אדם; לקידום טרור או קיצוניות אלימה; לאפליה; לניצול חולשות של קבוצה; למטרות צבאיות; ולעיסוק בלי רישיון במקצוע מוסדר.
 ד. כשאתה מפרסם בפומבי תוכן שנוצר ב-Hunyuan3D-2mini, ציין בצורה ברורה ובולטת שהוא נוצר על ידי מכונה.
-ה. השימוש ב-Stable Fast 3D ובתוצרים שלו כפוף למדיניות השימוש המקובל של Stability AI (בקישור שלמעלה). אסור להשתמש בו או בתוצרים שלו כדי ליצור או לשפר מודל בינה מלאכותית יוצר בסיסי, ואסור להציג תוכן שנוצר בו כאילו נוצר בידי אדם.
+ה. השימוש ב-Stable Fast 3D וב-SPAR3D ובתוצרים שלהם כפוף למדיניות השימוש המקובל של Stability AI (בקישור שלמעלה). אסור להשתמש בהם או בתוצרים שלהם כדי ליצור או לשפר מודל בינה מלאכותית יוצר בסיסי, ואסור להציג תוכן שנוצר בהם כאילו נוצר בידי אדם.
 ו. אסור לפרק, להנדס לאחור או להפיק מחדש את ספריות Qualcomm שבאפליקציה, ואסור להשתמש בהן בניגוד לחוקי פיקוח על יצוא.
 ז. כל אחד מבעלי הרישיונות רשאי לעדכן את מדיניות השימוש שלו, והנוסח העדכני שלה חל עליך.
 ח. המודלים והתוצרים שלהם ניתנים "כמות שהם", בלי אחריות מצד בעליהם (ראה גם סעיף 7).

@@ -69,7 +69,7 @@ object Preprocess {
     }
 
     /** resize_foreground + grey composite + resize. Returns the 512x512 preview bitmap. */
-    fun frameForeground(rgba: Bitmap, size: Int = TripoEngine.IMAGE_SIZE): Bitmap {
+    fun frameForeground(rgba: Bitmap, size: Int = TripoEngine.IMAGE_SIZE, objectShare: Float = FOREGROUND_RATIO): Bitmap {
         val w = rgba.width; val h = rgba.height
         val px = IntArray(w * h).also { rgba.getPixels(it, 0, w, 0, 0, w, h) }
         var x1 = w; var y1 = h; var x2 = -1; var y2 = -1
@@ -81,7 +81,7 @@ object Preprocess {
         if (x2 < 0) { x1 = 0; y1 = 0; x2 = w - 1; y2 = h - 1 }
         val fgW = x2 - x1 + 1; val fgH = y2 - y1 + 1
         val square = maxOf(fgW, fgH)
-        val padded = (square / FOREGROUND_RATIO).toInt()
+        val padded = (square / objectShare).toInt()
 
         // Place the cropped foreground in the centre of a padded square, then scale onto grey.
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

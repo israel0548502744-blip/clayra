@@ -32,10 +32,10 @@ Some models are downloaded from the internet after installation. The download ma
 
 6. Third-party models and their rules
 The app downloads and runs models made by other companies on your phone. Each model is subject to its own license. The full text of every license, together with the copyright notices, is in the app (Settings → Legal → Open-source licenses), and you can also download it from the links here:
-- Hunyuan3D-2mini by Tencent: Tencent Hunyuan 3D 2.0 Community License.
+- Hunyuan3D-2mini by Tencent (also its Turbo version): Tencent Hunyuan 3D 2.0 Community License.
   https://raw.githubusercontent.com/Tencent-Hunyuan/Hunyuan3D-2/main/LICENSE
   Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
-- Stable Fast 3D by Stability AI: Stability AI Community License. Powered by Stability AI.
+- Stable Fast 3D and SPAR3D by Stability AI: Stability AI Community License. Powered by Stability AI.
   https://stability.ai/community-license-agreement
   Stability AI Acceptable Use Policy: https://stability.ai/use-policy
 - The Qualcomm NPU runtime libraries (Qualcomm AI Engine Direct) are subject to Qualcomm's license:
@@ -47,7 +47,7 @@ a. Hunyuan3D-2mini is not licensed for use in the European Union, the United Kin
 b. You may not use Hunyuan3D-2mini, or any output or results of it, to improve any other AI model.
 c. Your use of Hunyuan3D-2mini is subject to Tencent's Acceptable Use Policy (Exhibit A of the license, in full in the app). Among other things, you may not use it: in violation of any law; to harm yourself or others, or repurpose or distribute its output to harm; to override or circumvent safety guardrails; to exploit or harm minors; to generate false information meant to harm others or influence elections; to generate fake online engagement such as fake reviews; to defame or harass; to generate malware; to generate personal identifiable information to harm others; to impersonate a person without consent; to make high-stakes automated decisions about a person's safety, rights or wellbeing; to promote violent extremism or terrorism; to discriminate; to exploit the vulnerabilities of a group; for military purposes; or for the unlicensed practice of a regulated profession.
 d. When you place content made with Hunyuan3D-2mini in any public context, expressly and conspicuously identify that it is machine generated.
-e. Your use of Stable Fast 3D and its outputs is subject to Stability AI's Acceptable Use Policy (linked above). You may not use it or its outputs to create or improve any foundational generative AI model, and you may not present content made with it as made by a human.
+e. Your use of Stable Fast 3D, SPAR3D and their outputs is subject to Stability AI's Acceptable Use Policy (linked above). You may not use them or their outputs to create or improve any foundational generative AI model, and you may not present content made with them as made by a human.
 f. You may not decompile, reverse engineer or extract the Qualcomm libraries in the app, or use them in violation of export control laws.
 g. Each licensor may update its use policy, and the current version applies to you.
 h. The models and their outputs are provided "as is", without any warranty from their owners (see also section 7).

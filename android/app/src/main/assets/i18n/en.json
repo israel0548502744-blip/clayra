@@ -905,5 +905,8 @@
 "Hunyuan3D-2mini Turbo — ניסיוני": "Hunyuan3D-2mini Turbo — experimental",
 "ניסיוני: Hunyuan בגרסה המהירה של Tencent, 5 צעדים במקום 30. NPU בלבד": "Experimental: Tencent's fast version of Hunyuan, 5 steps instead of 30. NPU only",
 "צורה מדויקת ב-5 צעדים": "Accurate shape in 5 steps",
-"טורבו": "Turbo"
+"טורבו": "Turbo",
+"SPAR3D — ניסיוני": "SPAR3D — experimental",
+"ניסיוני: היורש של Stable Fast 3D, משלים טוב יותר את הצד האחורי. של Stability AI": "Experimental: the successor of Stable Fast 3D, fills in the back side better. By Stability AI",
+"גם הצד האחורי, עם צבעים": "The back side too, with colors"
 }

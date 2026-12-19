@@ -430,7 +430,7 @@ object AppState {
                 val t0 = System.nanoTime()
                 val raw = eng.generate(ej, pv)
                 // Stable Fast 3D rebuilds the object as the camera saw it, so a photo from above leans: stand it on its base.
-                val out = if (generator == Generator.SF3D) EngineResult(Upright.stand(raw.mesh), raw.timings, raw.backend, raw.quality) else raw
+                val out = if (generator == Generator.SF3D || generator == Generator.SPAR3D) EngineResult(Upright.stand(raw.mesh), raw.timings, raw.backend, raw.quality) else raw
                 val seconds = (System.nanoTime() - t0) / 1e9
 
                 val timings = LinkedHashMap<String, Double>()

@@ -27,7 +27,14 @@ Stable Fast 3D (image to 3D, download)
    Modified: converted to ONNX, split into parts and compiled for the Qualcomm
    NPU; the UV unwrap, texture baking, material and illumination estimators and
    the normal-map head were left out.
-DINOv2 (image encoder inside Hunyuan3D-2mini and Stable Fast 3D)
+SPAR3D (image to 3D, download)
+   License: Stability AI Community License (full text below, same as Stable Fast 3D)
+   https://stability.ai/community-license-agreement
+   Acceptable Use Policy: https://stability.ai/use-policy
+   Modified: converted to ONNX, split into parts and compiled for the Qualcomm
+   NPU; the point-cloud sampler runs in the app; the UV unwrap, texture baking,
+   material and illumination estimators and the normal-map head were left out.
+DINOv2 (image encoder inside Hunyuan3D-2mini, Stable Fast 3D and SPAR3D)
    Apache-2.0    Copyright (c) Meta Platforms, Inc. and affiliates
    https://raw.githubusercontent.com/facebookresearch/dinov2/main/LICENSE
 U-2-Net, u2netp (background removal, inside the app)
@@ -416,6 +423,19 @@ block halves, triplane upsampler, point decoder), with the default camera and th
 start triplane precomputed, and then compiled for the Qualcomm Hexagon NPU. The UV unwrap, texture
 baking, material and illumination estimators and the normal-map head were left out. The
 computation of the remaining parts is unchanged.
+
+---- SPAR3D (Notice) ----
+This Stability AI Model is licensed under the Stability AI Community License, Copyright © Stability AI Ltd. All Rights Reserved
+
+Powered by Stability AI
+
+Changes made (Clayra): the SPAR3D model (stabilityai/stable-point-aware-3d, code commit fdc311b16809e6a8adc2f5a3407ebb3db1a95bd1)
+was converted to ONNX and split into separate graphs (point-diffusion image encoder with the
+condition projection, denoiser, point tokenizer, image encoder, transformer block halves, triplane
+upsampler, point decoder), with the default camera, the unconditional condition and the
+image-independent start triplane precomputed, and then compiled for the Qualcomm Hexagon NPU. The
+diffusion sampler runs in the app. The UV unwrap, texture baking, material and illumination
+estimators and the normal-map head were left out. The computation of the remaining parts is unchanged.
 
 ---- ZXing (NOTICE, Barcode4J part used in ZXing core) ----
 Barcode4J

@@ -231,8 +231,8 @@ fun ModelsScreen() {
     val sg = rememberModelStatus(ModelStore.TRIPOSG)
     var confirmDelete by remember { mutableStateOf(false) }
     var crashTick by remember { mutableIntStateOf(0) }
-    val packs = (if (com.triposr.mobile.BuildConfig.LAB) listOf(ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.SF3D)
-        else listOf(ModelStore.MAIN, ModelStore.NPU, ModelStore.TRIPOSG, ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.SF3D)) + Extras.all.map { it.pack }
+    val packs = (if (com.triposr.mobile.BuildConfig.LAB) listOf(ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.SF3D, ModelStore.SPAR3D)
+        else listOf(ModelStore.MAIN, ModelStore.NPU, ModelStore.TRIPOSG, ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.SF3D, ModelStore.SPAR3D)) + Extras.all.map { it.pack }
     val usedMb = remember(status, npu, sg) { packs.sumOf { runCatching { ModelStore.sizeOnDisk(ctx, it) }.getOrDefault(0L) } shr 20 }
 
     Column(Modifier.fillMaxSize()) {
@@ -322,6 +322,7 @@ fun GeneratorCards(options: List<Generator>, selected: Generator, disabled: (Gen
             Generator.HUNYUAN_MINI -> tr("צורה מדויקת, מודל קטן")
             Generator.HUNYUAN_TURBO -> tr("צורה מדויקת ב-5 צעדים")
             Generator.SF3D -> tr("מהיר, עם צבעים")
+            Generator.SPAR3D -> tr("גם הצד האחורי, עם צבעים")
         } },
         icon = { if (it.family == com.triposr.mobile.Family.TRIPLANE) Icons.Rounded.Bolt else Icons.Rounded.ViewInAr },
         badge = {
@@ -330,6 +331,7 @@ fun GeneratorCards(options: List<Generator>, selected: Generator, disabled: (Gen
                 com.triposr.mobile.BuildConfig.LAB && it == Generator.HUNYUAN_MINI -> tr("איכות גבוהה")
                 com.triposr.mobile.BuildConfig.LAB && it == Generator.HUNYUAN_TURBO -> tr("טורבו")
                 com.triposr.mobile.BuildConfig.LAB && it == Generator.SF3D -> tr("מהיר")
+                com.triposr.mobile.BuildConfig.LAB && it == Generator.SPAR3D -> tr("חדש")
                 it == Generator.TRIPOSG -> tr("מומלץ")
                 it.experimental -> tr("ניסיוני")
                 else -> null

@@ -90,6 +90,7 @@ object NpuPacks {
         "hunyuan_mini" to setOf("sm8750", "sm8850", "sm8650", "sm8550"),
         "hunyuan_turbo" to setOf("sm8750", "sm8850", "sm8650", "sm8550"),
         "sf3d" to setOf("sm8750", "sm8650", "sm8550"),
+        "spar3d" to setOf("sm8750"),
     )
 
     fun chips(modelId: String): Set<String> = BY_MODEL[modelId].orEmpty()
@@ -164,7 +165,15 @@ object ModelSpecs {
         "LOAD" to "NPU", "SEGMENT" to "CPU", "ENCODE" to "NPU", "FIELD" to "NPU",
         "SURFACE" to "CPU", "COLOR" to "NPU", "TEXTURE" to "NPU"))
 
-    val LAB = listOf(HUNYUAN_MINI, HUNYUAN_TURBO, SF3D)
+    /**
+     * SPAR3D (spar3d-v1): Stable Fast 3D's chain (largest spar3d_image, 643 MB) after a point diffusion:
+     * spar3d_pdiff_image 632 MB alone, then the two denoiser parts (325 + 313 MB) open together for 64 calls.
+     */
+    val SPAR3D = ModelSpec("spar3d", "SPAR3D", false, 643, listOf(
+        "LOAD" to "NPU", "SEGMENT" to "CPU", "DENOISE" to "NPU", "ENCODE" to "NPU", "FIELD" to "NPU",
+        "SURFACE" to "CPU", "COLOR" to "NPU", "TEXTURE" to "NPU"))
+
+    val LAB = listOf(HUNYUAN_MINI, HUNYUAN_TURBO, SF3D, SPAR3D)
     fun byId(id: String) = LAB.firstOrNull { it.id == id }
 }
 

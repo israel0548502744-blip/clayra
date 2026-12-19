@@ -71,7 +71,28 @@ class TriplaneConfig(
     },
     /** The chip the NPU graphs of [encoderParts] were compiled for (NpuPack.packChip), null = none here. */
     val npuChip: String? = null,
+    /** SPAR3D: a point cloud drawn by diffusion first, fed to the chain as [PointDiffusion.input]. */
+    val pointDiffusion: PointDiffusion? = null,
+    /**
+     * Share of the frame's side the object fills (TripoSR and Stable Fast 3D: 0.85). SPAR3D's config gives
+     * foreground_ratio 1.3 the other way round (the box is 1.3 times the object), so 1 / 1.3.
+     */
+    val objectShare: Float = 0.85f,
 ) {
+    /**
+     * SPAR3D's point diffusion (spar3d_config.json "point_diffusion", convert/export_spar3d.py run_pdiff_numpy):
+     * [imagePart] turns the picture into "cond"; DDIM with [steps] steps, two denoiser runs per step (with
+     * the picture and with [uncond]), mixed by [guidance]. Gives [points] points of x, y, z, r, g, b.
+     */
+    class PointDiffusion(
+        val imagePart: String, val imageOutput: String, val denoiser: List<EncoderPart>, val uncond: Constant,
+        val points: Int, val dim: Int, val width: Int, val condTokens: Int,
+        val timesteps: IntArray, val alphas: DoubleArray, val alphasPrev: DoubleArray,
+        val scales: DoubleArray, val biases: DoubleArray, val clipAll: Double, val clipRgb: Double, val guidance: Double,
+        /** The chain's input the cloud goes into ([1, points, dim]). */
+        val input: String,
+    )
+
     /**
      * One graph of an encoder chain. Its inputs are read from the chain's name -> tensor map by name,
      * and its outputs ([outputs]: graph output name to map name) written back. With [sliceInput], the
@@ -97,6 +118,32 @@ class TriplaneConfig(
                 EncoderPart(p.getString("file"), ins, outs, sl?.getString("input"), sl?.optInt("count", 1) ?: 1, sl?.optInt("axis", 1) ?: 1)
             }
         } ?: emptyList()
+
+        private fun part(p: JSONObject): EncoderPart {
+            val ins = p.getJSONArray("inputs").let { n -> (0 until n.length()).map { n.getString(it) } }
+            val outs = p.getJSONObject("outputs").let { m -> m.keys().asSequence().map { it to m.getString(it) }.toList() }
+            return EncoderPart(p.getString("file"), ins, outs)
+        }
+
+        private fun pointDiffusion(o: JSONObject, consts: List<Constant>): PointDiffusion? {
+            val d = o.optJSONObject("point_diffusion") ?: return null
+            val s = d.getJSONObject("schedule")
+            fun doubles(k: String) = s.getJSONArray(k).let { a -> DoubleArray(a.length()) { a.getDouble(it) } }
+            val uncondName = d.optString("uncond").substringAfter(":").trim().ifEmpty { "uncond" }
+            val clip = s.getJSONObject("clip")
+            return PointDiffusion(
+                imagePart = d.getString("image_part"), imageOutput = d.optString("image_part_outputs", "cond"),
+                denoiser = d.getJSONArray("denoiser_parts").let { a -> (0 until a.length()).map { part(a.getJSONObject(it)) } },
+                uncond = consts.firstOrNull { it.name == uncondName } ?: throw IllegalStateException("no ${uncondName} in encoder_constants"),
+                points = d.getInt("num_points"), dim = d.getInt("point_dim"), width = d.getInt("width"), condTokens = d.getInt("cond_tokens"),
+                timesteps = s.getJSONArray("timestep_map").let { a -> IntArray(a.length()) { a.getInt(it) } },
+                alphas = doubles("alphas_cumprod"), alphasPrev = doubles("alphas_cumprod_prev"),
+                scales = doubles("channel_scales"), biases = doubles("channel_biases"),
+                clipAll = clip.getDouble("all_channels"), clipRgb = clip.getDouble("rgb_channels"),
+                guidance = s.getDouble("guidance_scale"),
+                input = o.optJSONObject("points_input")?.optString("name")?.ifEmpty { null } ?: "pc",
+            )
+        }
 
         private fun constants(o: JSONObject): List<Constant> = o.optJSONArray("encoder_constants")?.let { a ->
             (0 until a.length()).map { i ->
@@ -124,6 +171,9 @@ class TriplaneConfig(
             val decNames = dec?.optJSONArray("outputs")?.let { n -> (0 until n.length()).map { n.getString(it) } } ?: emptyList()
             val dens = o.optJSONObject("density")
             val densLogit = dens?.optBoolean("exported_before_activation", false) == true
+            val consts = constants(o)
+            val pdiff = pointDiffusion(o, consts)
+            val fg = o.optJSONObject("image")?.optDouble("foreground_ratio", Double.NaN)?.takeUnless { it.isNaN() || it <= 0.0 }
             return TriplaneConfig(
                 encoder = o.optString("encoder", "${prefix}_encoder.onnx"),
                 decoder = dec?.optString("file")?.takeIf { it.isNotEmpty() } ?: o.optString("decoder", "${prefix}_decoder.onnx"),
@@ -139,7 +189,10 @@ class TriplaneConfig(
                 mean = floats("image_mean"),
                 std = floats("image_std"),
                 encoderParts = encParts,
-                constants = constants(o),
+                constants = consts,
+                pointDiffusion = pdiff,
+                // SPAR3D gives the crop box over the object (> 1); Stable Fast 3D the object over the frame.
+                objectShare = fg?.let { if (it > 1.0) (1.0 / it).toFloat() else it.toFloat() } ?: 0.85f,
                 densityOutput = decNames.indexOfFirst { it.startsWith("density") }.takeIf { it >= 0 } ?: 0,
                 colorOutput = decNames.indexOf("color").takeIf { it >= 0 } ?: 1,
                 // Stable Fast 3D's pack format (a "decoder" object): checked to give the same mesh as
@@ -151,7 +204,8 @@ class TriplaneConfig(
                         fun ctx(stem: String) = "${stem}_${ch}_ctx.onnx"
                         val d = ctx((dec?.optString("file")?.takeIf { it.isNotEmpty() } ?: "${prefix}_decoder.onnx").removeSuffix(".onnx"))
                         if (encParts.isNotEmpty()) {
-                            val es = encParts.map { ctx(it.stem) }
+                            val es = (encParts + pdiff?.let { p -> listOf(EncoderPart(p.imagePart, emptyList(), emptyList())) + p.denoiser }.orEmpty())
+                                .map { ctx(it.stem) }
                             if (es.all { it in names } && d in names) ModelStore.file(c, es.first()) to ModelStore.file(c, d) else null
                         } else {
                             val e = ctx("${prefix}_encoder")
@@ -262,11 +316,15 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
      * The encoder as a chain of NPU graphs ([TriplaneConfig.encoderParts]): each part is opened,
      * run (once per slice when it has slices) and closed. Returns the "scene_codes" tensor.
      */
-    private fun encodeParts(image: FloatArray): FloatArray {
+    private fun encodeParts(image: FloatArray, cloud: FloatArray? = null): FloatArray {
         val chip = cfg.npuChip ?: throw IllegalStateException(tr("המודל הזה רץ רק על ה-NPU"))
         val m = HashMap<String, Tens>()
         m["image"] = Tens(image, longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong()))
-        for (c in cfg.constants) {
+        cfg.pointDiffusion?.let { p ->
+            m[p.input] = Tens(cloud ?: throw IllegalStateException("no point cloud"), longArrayOf(1, p.points.toLong(), p.dim.toLong()))
+        }
+        val used = cfg.encoderParts.flatMap { it.inputs }.toSet()
+        for (c in cfg.constants.filter { it.name in used }) {
             val f = ModelStore.file(context, c.file)
             val bb = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
             m[c.name] = Tens(FloatArray(bb.remaining()).also { bb.get(it) }, c.shape)
@@ -332,9 +390,120 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         return Tens(out, shape)
     }
 
+    /** One float32 little-endian constant of the pack. */
+    private fun readConstant(c: TriplaneConfig.Constant): FloatArray {
+        val bb = ByteBuffer.wrap(ModelStore.file(context, c.file).readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        return FloatArray(bb.remaining()).also { bb.get(it) }
+    }
+
+    /**
+     * SPAR3D's point cloud ([TriplaneConfig.PointDiffusion]): the picture's "cond" from its own graph, then
+     * DDIM from noise with a fixed seed (the same picture gives the same cloud), the denoiser graphs kept
+     * open for all the steps. Returns [points, dim]: x, y, z centred with the longest side 1, then r, g, b.
+     */
+    fun pointCloud(image: FloatArray, seed: Long = 0L, progress: (Float) -> Unit = {}, cancelled: () -> Boolean = { false }): FloatArray {
+        val p = cfg.pointDiffusion ?: throw IllegalStateException("no point diffusion")
+        val chip = cfg.npuChip ?: throw IllegalStateException(tr("המודל הזה רץ רק על ה-NPU"))
+        fun graph(stem: String) = ModelStore.file(context, "${stem.removeSuffix(".onnx")}_${chip}_ctx.onnx")
+        val t0 = System.nanoTime()
+        val cond = npuSession(graph(p.imagePart)).use { s ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(image), longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong())).use { t ->
+                s.run(mapOf("image" to t)).use { r ->
+                    val fb = (r.get(p.imageOutput).orElseThrow { IllegalStateException("no ${p.imageOutput}") } as OnnxTensor).floatBuffer
+                    FloatArray(fb.remaining()).also { fb.get(it) }
+                }
+            }
+        }
+        CrashLog.log("Point diffusion: image part in %.2fs".format((System.nanoTime() - t0) / 1e9))
+        val n = p.points * p.dim
+        val condShape = longArrayOf(1, p.condTokens.toLong(), p.width.toLong())
+        val rnd = java.util.Random(seed)
+        // x is [1, dim, points] (channel-major), kept in double as the reference does.
+        val x = DoubleArray(n) { rnd.nextGaussian() }
+        var x0 = DoubleArray(n)
+        val sessions = ArrayList<OrtSession>()
+        try {
+            for (d in p.denoiser) sessions += npuSession(graph(d.file))
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(cond), condShape).use { condT ->
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(readConstant(p.uncond)), condShape).use { uncondT ->
+                    val half = p.width / 2
+                    val freqs = DoubleArray(half) { j -> kotlin.math.exp(-ln(10000.0) * j / half) }
+                    val steps = p.timesteps.size
+                    for ((done, i) in (steps - 1 downTo 0).withIndex()) {
+                        if (cancelled()) throw CancellationException()
+                        val ts = System.nanoTime()
+                        val t = p.timesteps[i].toDouble()
+                        val tFreq = FloatArray(p.width)
+                        for (j in 0 until half) { tFreq[j] = kotlin.math.cos(t * freqs[j]).toFloat(); tFreq[half + j] = kotlin.math.sin(t * freqs[j]).toFloat() }
+                        // x / std(x), unbiased, over all values.
+                        val mean = x.average()
+                        val sd = kotlin.math.sqrt(x.sumOf { (it - mean) * (it - mean) } / (n - 1))
+                        val xNorm = FloatArray(n) { (x[it] / sd).toFloat() }
+                        val ec = denoise(sessions, p, xNorm, tFreq, condT)
+                        val eps = if (p.guidance != 0.0 && p.guidance != 1.0) {
+                            val eu = denoise(sessions, p, xNorm, tFreq, uncondT)
+                            DoubleArray(n) { eu[it] + p.guidance * (ec[it] - eu[it]) }
+                        } else DoubleArray(n) { ec[it].toDouble() }
+                        val a = p.alphas[i]; val ap = p.alphasPrev[i]
+                        val ra = kotlin.math.sqrt(1 / a); val rm = kotlin.math.sqrt(1 / a - 1)
+                        x0 = DoubleArray(n) { k ->
+                            val v = (ra * x[k] - rm * eps[k]).coerceIn(-p.clipAll, p.clipAll)
+                            // Channels 3..5 (colour) have a tighter limit.
+                            if (k / p.points >= 3) v.coerceIn(-p.clipRgb, p.clipRgb) else v
+                        }
+                        for (k in 0 until n) {
+                            val e = (ra * x[k] - x0[k]) / rm
+                            x[k] = x0[k] * kotlin.math.sqrt(ap) + kotlin.math.sqrt(1 - ap) * e
+                        }
+                        if (done == 0) CrashLog.log("Point diffusion: first step in %.2fs".format((System.nanoTime() - ts) / 1e9))
+                        progress((done + 1f) / steps)
+                    }
+                }
+            }
+        } finally {
+            sessions.forEach { it.close() }
+        }
+        // (x0 − bias) / scale per channel, turned to [points, dim]; xyz centred on its box, longest side 1.
+        val pc = FloatArray(n)
+        for (c in 0 until p.dim) for (q in 0 until p.points) pc[q * p.dim + c] = ((x0[c * p.points + q] - p.biases[c]) / p.scales[c]).toFloat()
+        val lo = FloatArray(3) { Float.MAX_VALUE }; val hi = FloatArray(3) { -Float.MAX_VALUE }
+        for (q in 0 until p.points) for (c in 0 until 3) { lo[c] = minOf(lo[c], pc[q * p.dim + c]); hi[c] = maxOf(hi[c], pc[q * p.dim + c]) }
+        val side = (0 until 3).maxOf { hi[it] - lo[it] }.coerceAtLeast(1e-6f)
+        for (q in 0 until p.points) for (c in 0 until 3) pc[q * p.dim + c] = (pc[q * p.dim + c] - (hi[c] + lo[c]) / 2f) / side
+        CrashLog.log("Point diffusion: ${p.timesteps.size} steps in %.1fs, box %.2f".format((System.nanoTime() - t0) / 1e9, side))
+        return pc
+    }
+
+    /** One denoiser evaluation: the parts in order over a name -> tensor map, returning "eps". */
+    private fun denoise(sessions: List<OrtSession>, p: TriplaneConfig.PointDiffusion, xNorm: FloatArray, tFreq: FloatArray, cond: OnnxTensor): FloatArray {
+        val owned = ArrayList<OnnxTensor>()
+        try {
+            val m = HashMap<String, OnnxTensor>()
+            m["x_norm"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(xNorm), longArrayOf(1, p.dim.toLong(), p.points.toLong())).also { owned += it }
+            m["t_freq"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(tFreq), longArrayOf(1, p.width.toLong())).also { owned += it }
+            m["cond"] = cond
+            for ((k, part) in p.denoiser.withIndex()) {
+                val feeds = part.inputs.associateWith { m[it] ?: throw IllegalStateException("${part.file}: no input ${it}") }
+                sessions[k].run(feeds).use { r ->
+                    for ((graphName, mapName) in part.outputs) {
+                        val o = r.get(graphName).orElseThrow { IllegalStateException("${part.file}: no output ${graphName}") } as OnnxTensor
+                        val fb = o.floatBuffer
+                        val copy = FloatArray(fb.remaining()).also { fb.get(it) }
+                        m[mapName] = OnnxTensor.createTensor(env, FloatBuffer.wrap(copy), o.info.shape).also { owned += it }
+                    }
+                }
+            }
+            val eps = m["eps"] ?: throw IllegalStateException("denoiser made no eps")
+            val fb = eps.floatBuffer
+            return FloatArray(fb.remaining()).also { fb.get(it) }
+        } finally {
+            owned.forEach { it.close() }
+        }
+    }
+
     /** image: CHW float RGB in 0..1, 3 x 512 x 512, background already grey. Returns scene codes [3,40,64,64]. */
-    fun encode(image: FloatArray): FloatArray {
-        if (cfg.encoderParts.isNotEmpty()) return encodeParts(image)
+    fun encode(image: FloatArray, cloud: FloatArray? = null): FloatArray {
+        if (cfg.encoderParts.isNotEmpty()) return encodeParts(image, cloud)
         val shape = longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong())
         OnnxTensor.createTensor(env, FloatBuffer.wrap(image), shape).use { input ->
             encoder!!.run(mapOf("image" to input)).use { out ->
@@ -425,7 +594,9 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
             return r
         }
 
-        val sceneCodes = timed(Stage.ENCODE) { encode(image) }
+        // SPAR3D: the point cloud of the whole object first (DENOISE), then the chain reads it.
+        val cloud = cfg.pointDiffusion?.let { timed(Stage.DENOISE) { pointCloud(image, 0L, { f -> progress(Stage.DENOISE, f) }, cancelled) } }
+        val sceneCodes = timed(Stage.ENCODE) { encode(image, cloud) }
         // One tensor for every decoder call of this run (FIELD can take a few dozen calls).
         return codesTensor(sceneCodes).use { codes ->
             val res = resolution

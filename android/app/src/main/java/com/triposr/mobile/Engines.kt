@@ -93,7 +93,10 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
         val smoothIterations = Settings.smoothStrength(ctx)
         val density = cfg.densityThreshold ?: Settings.densityThreshold(ctx)
         CrashLog.log("Advanced: smooth=${smoothIterations} density=${density}")
-        val frame = input.framed.let { f ->
+        // SPAR3D frames the object smaller (crop box 1.3 times the object) than the preview's 0.85.
+        val source = input.cut?.takeIf { kotlin.math.abs(cfg.objectShare - 0.85f) > 1e-3f }
+            ?.let { Preprocess.frameForeground(it, cfg.imageSize, cfg.objectShare) } ?: input.framed
+        val frame = source.let { f ->
             if (f.width == cfg.imageSize && f.height == cfg.imageSize) f else Bitmap.createScaledBitmap(f, cfg.imageSize, cfg.imageSize, true)
         }
         val chw = Preprocess.toChw(frame)
