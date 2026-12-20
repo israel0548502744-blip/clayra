@@ -209,10 +209,20 @@ object Limits {
 
     /**
      * Stable Fast 3D's encoder on the Java heap (TripoEngine.encodeParts): the triplane constant
-     * [1, 27648, 1024] floats is 108 MB; a sliced block holds the old triplane, its 4 output slices
-     * and the joined result at once (3 x 108) plus one input slice (27): ~351 MB.
+     * [1, 27648, 1024] floats is 108 MB, rewritten slice by slice in place since Clayra 146 (before:
+     * the old triplane, its 4 output slices and the joined result at once, ~351 MB, which ran out of
+     * heap after Hunyuan runs). The latent, the image tokens and the slices' native copies stay well
+     * under another triplane; counted as two to keep a margin: ~216 MB.
      */
     val SF3D_ENCODE_HEAP_MB: Long = run {
+        val tri = 27648L * 1024 * 4 / (1 shl 20)
+        2 * tri
+    }
+    /**
+     * What a phone's heap must hold for Stable Fast 3D / SPAR3D to be offered at all: still the old
+     * estimate (~351 MB), as the in-place encoder has only run on the 512 MB heap of the S25 Ultra.
+     */
+    val SF3D_OFFER_HEAP_MB: Long = run {
         val tri = 27648L * 1024 * 4 / (1 shl 20)
         3 * tri + tri / 4
     }
@@ -324,7 +334,7 @@ class DeviceProfile(
     fun plan(spec: ModelSpec, availRamMb: Long = info.availRamMb): ModelPlan {
         val packChips = packs[spec.id].orEmpty().mapNotNull { SocTable.byChip(it) }.sortedByDescending { it.hexagon }
         val packNames = packChips.joinToString(", ") { s -> s.name + (s.example?.let { tr(" (למשל {0})", it) } ?: "") }
-        val heapNeed = Limits.BASELINE_HEAP_MB + (if (spec.diffusion) Limits.HUNYUAN_FIELD_HEAP_MB else Limits.SF3D_ENCODE_HEAP_MB) + Limits.HEAP_MARGIN_MB
+        val heapNeed = Limits.BASELINE_HEAP_MB + (if (spec.diffusion) Limits.HUNYUAN_FIELD_HEAP_MB else Limits.SF3D_OFFER_HEAP_MB) + Limits.HEAP_MARGIN_MB
         val (block, reason) = when {
             !snapdragon -> Block.NO_NPU to tr("{0} רץ רק על המעבד העצבי (NPU) של Snapdragon. בטלפון הזה יש {1}, ולכן אי אפשר להריץ אותו כאן.", spec.label, socLabel)
             soc == null -> Block.UNKNOWN_CHIP to tr("השבב של הטלפון ({0}) עוד לא מוכר לאפליקציה, ולכן אין לו גרסה של {1} למעבד העצבי. כרגע יש גרסה ל-{2}.", socLabel, spec.label, packNames)

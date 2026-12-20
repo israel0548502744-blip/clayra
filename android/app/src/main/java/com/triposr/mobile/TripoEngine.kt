@@ -324,36 +324,52 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
             m[p.input] = Tens(cloud ?: throw IllegalStateException("no point cloud"), longArrayOf(1, p.points.toLong(), p.dim.toLong()))
         }
         val used = cfg.encoderParts.flatMap { it.inputs }.toSet()
-        for (c in cfg.constants.filter { it.name in used }) {
-            val f = ModelStore.file(context, c.file)
-            val bb = ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-            m[c.name] = Tens(FloatArray(bb.remaining()).also { bb.get(it) }, c.shape)
-        }
+        for (c in cfg.constants.filter { it.name in used }) m[c.name] = Tens(readConstant(c), c.shape)
         for (p in cfg.encoderParts) {
             val t0 = System.nanoTime()
             npuSession(ModelStore.file(context, "${p.stem}_${chip}_ctx.onnx")).use { s ->
                 val slices = if (p.sliceInput == null) 1 else p.sliceCount
+                val src = p.sliceInput?.let { m[it] }
+                // A block that rewrites the input it is sliced along (the triplane, 108 MB): each slice is read
+                // straight from the array and its output written back over that same slice once it has run.
+                // Holding the old triplane, a copy of every slice and the joined result at once ran out of
+                // Java heap (Clayra 145, after Hunyuan runs).
+                val inPlace = src != null && slices > 1 && p.outputs.size == 1 && p.outputs[0].second == p.sliceInput &&
+                    (0 until p.sliceAxis).all { src.shape[it] == 1L } && src.shape[p.sliceAxis] % slices == 0L
+                // The slice handed to the NPU: a native buffer (not Java heap) refilled for each slice.
+                val sliceBuf = if (inPlace) ByteBuffer.allocateDirect(src!!.data.size / slices * 4).order(ByteOrder.nativeOrder()).asFloatBuffer() else null
                 val got = p.outputs.associate { it.second to ArrayList<Tens>() }
                 for (k in 0 until slices) {
                     val feeds = HashMap<String, OnnxTensor>()
                     try {
                         for (name in p.inputs) {
                             val t = m[name] ?: throw IllegalStateException("${p.file}: no input ${name}")
-                            val v = if (name == p.sliceInput) slice(t, p.sliceAxis, k, slices) else t
-                            feeds[name] = OnnxTensor.createTensor(env, FloatBuffer.wrap(v.data), v.shape)
+                            feeds[name] = when {
+                                name != p.sliceInput -> OnnxTensor.createTensor(env, FloatBuffer.wrap(t.data), t.shape)
+                                inPlace -> {
+                                    val len = t.data.size / slices
+                                    sliceBuf!!.clear(); sliceBuf.put(t.data, k * len, len); sliceBuf.flip()
+                                    OnnxTensor.createTensor(env, sliceBuf, t.shape.copyOf().also { it[p.sliceAxis] = t.shape[p.sliceAxis] / slices })
+                                }
+                                else -> slice(t, p.sliceAxis, k, slices).let { v -> OnnxTensor.createTensor(env, FloatBuffer.wrap(v.data), v.shape) }
+                            }
                         }
                         s.run(feeds).use { r ->
                             for ((graphName, mapName) in p.outputs) {
                                 val o = r.get(graphName).orElseThrow { IllegalStateException("${p.file}: no output ${graphName}") } as OnnxTensor
                                 val fb = o.floatBuffer
-                                got[mapName]!! += Tens(FloatArray(fb.remaining()).also { fb.get(it) }, o.info.shape)
+                                if (inPlace) {
+                                    val len = src!!.data.size / slices
+                                    if (fb.remaining() != len) throw IllegalStateException("${p.file}: slice output ${fb.remaining()} != ${len}")
+                                    fb.get(src.data, k * len, len)
+                                } else got[mapName]!! += Tens(FloatArray(fb.remaining()).also { fb.get(it) }, o.info.shape)
                             }
                         }
                     } finally {
                         feeds.values.forEach { it.close() }
                     }
                 }
-                for ((name, list) in got) m[name] = if (list.size == 1) list[0] else join(list, p.sliceAxis)
+                if (!inPlace) for ((name, list) in got) m[name] = if (list.size == 1) list[0] else join(list, p.sliceAxis)
             }
             CrashLog.log("Encoder part ${p.file} in %.2fs".format((System.nanoTime() - t0) / 1e9))
         }
@@ -391,10 +407,12 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
     }
 
     /** One float32 little-endian constant of the pack. */
-    private fun readConstant(c: TriplaneConfig.Constant): FloatArray {
-        val bb = ByteBuffer.wrap(ModelStore.file(context, c.file).readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-        return FloatArray(bb.remaining()).also { bb.get(it) }
-    }
+    private fun readConstant(c: TriplaneConfig.Constant): FloatArray =
+        // Mapped, not read into a byte array first: the triplane would sit on the heap twice (2 x 108 MB).
+        java.io.RandomAccessFile(ModelStore.file(context, c.file), "r").use { f ->
+            val fb = f.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, f.length()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            FloatArray(fb.remaining()).also { fb.get(it) }
+        }
 
     /**
      * SPAR3D's point cloud ([TriplaneConfig.PointDiffusion]): the picture's "cond" from its own graph, then

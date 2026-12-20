@@ -105,7 +105,7 @@ private fun EngineRow(g: Generator, selected: Boolean, onSelect: () -> Unit) {
             if (selected && (ready || !BuildConfig.LAB)) Chip(tr("בשימוש"), C.Green)
         }
         val state = when (status) {
-            ModelStore.Status.Ready -> tr("מותקן · {0}", sizeText(ModelStore.sizeOnDisk(ctx, g.pack)))
+            ModelStore.Status.Ready -> tr("מותקן · {0}", sizeText(ModelStore.fullSize(ctx, g.pack)))
             is ModelStore.Status.Downloading -> tr("מוריד… {0}%", (status.done * 100 / status.total.coerceAtLeast(1)).toInt())
             is ModelStore.Status.Failed -> status.message
             ModelStore.Status.Missing -> size?.let { tr("לא מותקן · {0}", sizeText(it)) }
@@ -132,7 +132,11 @@ private fun EngineRow(g: Generator, selected: Boolean, onSelect: () -> Unit) {
             }
             !ready -> Text(tr("ההורדה בהמשך המסך"), color = C.Faint, fontSize = 12.sp)
         }
-        if (ready && g.experimental && !AppState.isRunning) SoftButton(tr("מחק · {0}", sizeText(ModelStore.sizeOnDisk(ctx, g.pack))),
+        // Hunyuan and its Turbo share the image part: deleting one keeps it while the other is installed.
+        val keptBy = if (ready) ModelStore.keptBy(ctx, g.pack) else emptyList()
+        if (ready && keptBy.isNotEmpty()) Text(tr("חלק מהקבצים משותפים עם {0} ונשארים במחיקה, כדי שהוא ימשיך לעבוד.",
+            keptBy.joinToString { p -> Generator.entries.firstOrNull { it.pack === p }?.label ?: p.title }), color = C.Faint, fontSize = 12.sp)
+        if (ready && g.experimental && !AppState.isRunning) SoftButton(tr("מחק · {0}", sizeText(ModelStore.freedByDelete(ctx, g.pack))),
             Modifier.fillMaxWidth(), Icons.Rounded.Delete, color = C.Red) {
             // The lab app has no TripoSR: Settings.generator falls back to another installed model by itself.
             if (!BuildConfig.LAB && Settings.generator(ctx) == g) Settings.setGenerator(ctx, Generator.TRIPOSR)

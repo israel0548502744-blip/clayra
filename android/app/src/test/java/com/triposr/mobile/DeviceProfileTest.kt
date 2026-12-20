@@ -159,8 +159,9 @@ class DeviceProfileTest {
         assertTrue(s25Ultra.startCheck(hn, 256, 1_900, 40, 20_000).ok)
         // Storage.
         assertFalse(s25Ultra.startCheck(hn, 256, 4_000, 40, 200).ok)
-        // Heap: SF3D's encoder needs ~351 MB on top of what is in use.
-        assertFalse(s25Ultra.startCheck(sf, 256, 4_000, 200, 20_000).ok)
+        // Heap: SF3D's encoder needs ~216 MB on top of what is in use (the triplane rewritten in place).
+        assertFalse(s25Ultra.startCheck(sf, 256, 4_000, 320, 20_000).ok)
+        assertTrue(s25Ultra.startCheck(sf, 256, 4_000, 140, 20_000).ok)
         // Heap: the 320³ grid doesn't fit with 120 MB in use; lowered to 256³ and said so.
         val low = s25Ultra.startCheck(sf, 320, 4_000, 120, 20_000)
         assertTrue(low.ok); assertEquals(256, low.grid); assertTrue(low.message!!.contains("256"))

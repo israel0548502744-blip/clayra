@@ -651,11 +651,26 @@ object ModelStore {
         edit.apply()
     }
 
+    /** The installed packs that also use [pack]'s shared file [name] (they keep it on disk). */
+    private fun keepers(ctx: Context, pack: Pack, name: String): List<Pack> =
+        if (!pack.shared(name)) emptyList() else pack.sharesWith().filter { o -> o !== pack && isReady(ctx, o) && name in o.files() }
+
+    /** The packs that keep some of [pack]'s files when it is deleted, for the models screen. */
+    fun keptBy(ctx: Context, pack: Pack): List<Pack> { known(ctx, pack); return pack.files().flatMap { keepers(ctx, pack, it) }.distinct() }
+
+    /** Every file of [pack], shared ones included: the model's whole size. */
+    fun fullSize(ctx: Context, pack: Pack): Long { known(ctx, pack); return pack.files().sumOf { file(ctx, pack, it).length() } }
+
+    /** What deleting [pack] frees: its files, less the shared ones another installed model still uses. */
+    fun freedByDelete(ctx: Context, pack: Pack): Long {
+        known(ctx, pack)
+        return pack.files().filter { keepers(ctx, pack, it).isEmpty() }.sumOf { file(ctx, pack, it).length() }
+    }
+
     fun delete(ctx: Context, pack: Pack = MAIN) {
         cancel(ctx, pack)
         // A shared file stays while a sibling pack that is installed still uses it.
-        pack.files().filterNot { n -> pack.shared(n) && pack.sharesWith().any { o -> o !== pack && isReady(ctx, o) && n in o.files() } }
-            .forEach { file(ctx, pack, it).delete() }
+        pack.files().filter { keepers(ctx, pack, it).isEmpty() }.forEach { file(ctx, pack, it).delete() }
         if (pack === MAIN) ctx.filesDir.listFiles { f -> f.name.endsWith("_qnn_ctx.onnx") }?.forEach { it.delete() }
         prefs(ctx, pack).edit().clear().apply()
         if (pack.match != null) pack.listed = emptyList()
