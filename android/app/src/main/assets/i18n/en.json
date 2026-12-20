@@ -908,5 +908,13 @@
 "טורבו": "Turbo",
 "SPAR3D — ניסיוני": "SPAR3D — experimental",
 "ניסיוני: היורש של Stable Fast 3D, משלים טוב יותר את הצד האחורי. של Stability AI": "Experimental: the successor of Stable Fast 3D, fills in the back side better. By Stability AI",
-"גם הצד האחורי, עם צבעים": "The back side too, with colors"
+"גם הצד האחורי, עם צבעים": "The back side too, with colors",
+"רגיל": "Normal",
+"כל צעד נוסף מוסיף כחצי שנייה. הצורה נקייה מעט יותר, והשיפור קטן מעבר ל-10 צעדים.": "Each extra step adds about half a second. The shape gets a little cleaner; past 10 steps the gain is small.",
+"חדות פרטים: {0}": "Detail sharpness: {0}",
+"גבוה: פרטים חדים ובולטים יותר. נמוך: משטח רך וחלק יותר. לא משנה את הזמן.": "High: sharper, more pronounced details. Low: a softer, smoother surface. Does not change the time.",
+"תוצאה אחרת בכל יצירה": "A different result every time",
+"כבוי: אותה תמונה נותנת תמיד אותה צורה. דולק: כל יצירה מתחילה ממקום אחר ונותנת צורה קצת שונה, טוב לנסות שוב כשהתוצאה לא יצאה טוב.": "Off: the same picture always gives the same shape. On: every run starts from a different point and gives a slightly different shape, good for trying again when a result came out poorly.",
+" · חדות {0}": " · sharpness {0}",
+" · וריאציה {0}": " · variation {0}"
 }

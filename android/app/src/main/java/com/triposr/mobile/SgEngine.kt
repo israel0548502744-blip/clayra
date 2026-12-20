@@ -38,6 +38,21 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         val GRAPHS = listOf("sg_dino") + (0 until DIT_PARTS).map { "sg_dit${it}" } + listOf("sg_vae_kv", "sg_vae_query")
         /** Probe variants (batch x blocks, h = fp16 weights), see triposg-probe.yml. */
         val PROBES = listOf("b1x1", "b2x1", "b1x3", "b1x3h")
+        /**
+         * Hunyuan3D-2 ConsistencyFlowMatchEulerDiscreteScheduler, as convert/export_hunyuan_mini.py
+         * sigmas_for: pcm points of linspace(0, 1, 1000) (index 0, then k·1000/pcm − 1), the
+         * floor(i·pcm/steps)-th of them for step i, then 1. 5 steps, pcm 100: 0, 199/999, 399/999,
+         * 599/999, 799/999, 1. Every step is a denoiser call (nothing to skip).
+         */
+        fun consistencySigmas(steps: Int, pcm: Int, train: Int = 1000): DoubleArray {
+            val ratio = train / pcm
+            val euler = IntArray(pcm) { k -> if (k == 0) 0 else Math.round((k * ratio).toDouble()).toInt() - 1 }
+            return DoubleArray(steps + 1) { i ->
+                if (i == steps) 1.0
+                else (euler[Math.floorDiv(i * pcm, steps)].toDouble() / (train - 1)).toFloat().toDouble()
+            }
+        }
+
         const val COARSE = 64
         const val MAX_TRIANGLES = Limits.REF_MAX_TRIANGLES
         /** RAM that must stay free after loading a part (below this Android may kill the app). */
@@ -130,13 +145,16 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         /** A schedule given point by point (Hunyuan Turbo's consistency schedule): steps + 1 values. */
         val sigmaList: DoubleArray? = sched.optJSONArray("sigma_list")?.let { a -> DoubleArray(a.length()) { a.getDouble(it) } }
 
+        /** Turbo's consistency schedule (pcm_timesteps of 1000 training steps): any step count, see [consistencySigmas]. */
+        val pcmTimesteps = sched.optInt("pcm_timesteps", 0)
         /**
          * Flow-matching sigmas for [steps] steps (shifted linear schedule), plus a final 0; ascending: linspace(0, 1, steps) plus 1.
-         * A pack with [sigmaList] runs exactly that schedule: the model was distilled for its step count.
+         * A pack with [sigmaList] runs that schedule at its own step count; other counts follow [pcmTimesteps] when given.
          */
         fun sigmas(steps: Int): DoubleArray = sigmaList?.let { l ->
-            if (l.size != steps + 1) throw IllegalStateException("schedule has ${l.size - 1} steps, asked for ${steps}")
-            l.copyOf()
+            if (l.size == steps + 1) return@let l.copyOf()
+            if (pcmTimesteps > 0) return@let consistencySigmas(steps, pcmTimesteps)
+            throw IllegalStateException("schedule has ${l.size - 1} steps, asked for ${steps}")
         } ?: if (ascending) DoubleArray(steps + 1) { i -> if (i >= steps - 1) 1.0 else i.toDouble() / (steps - 1) }
         else DoubleArray(steps + 1) { i ->
             if (i == steps) 0.0 else (1.0 - i.toDouble() / steps).let { t -> shift * t / (1 + (shift - 1) * t) }
@@ -161,6 +179,8 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
     private val graphs = dinoGraphs + (0 until nParts).map { g("dit${it}") } + listOf(g("vae_kv"), g("vae_query"))
     /** Inputs some exports take besides temb: the raw timestep and the guidance scale. */
     private val ditInputs = config.parts.flatMap { it.first }.toSet()
+    /** Guidance strength for this run: the pack's guidance_scale unless the user set another (Turbo). */
+    var guidance: Float = config.guidance
 
     private fun checkParts() {
         if (nParts == 0 || (model == Generator.TRIPOSG && nParts != DIT_PARTS))
@@ -171,10 +191,10 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
      *  time embedding, [batch, timeDim]) feeds, for the exports that take them. */
     private fun extraFeeds(sigma: Double, batch: Int): Map<String, OnnxTensor> {
         val m = HashMap<String, OnnxTensor>()
-        if ("gemb" in ditInputs) m["gemb"] = tensor(timestepEmbedding(config.guidance * config.timestepScale).copyOf(batch * config.timeDim),
+        if ("gemb" in ditInputs) m["gemb"] = tensor(timestepEmbedding(guidance * config.timestepScale).copyOf(batch * config.timeDim),
             batch.toLong(), config.timeDim.toLong())
         if ("timestep" in ditInputs) m["timestep"] = tensor(FloatArray(batch) { (sigma * config.timestepScale).toFloat() }, batch.toLong())
-        if ("guidance" in ditInputs) m["guidance"] = tensor(FloatArray(batch) { config.guidance }, batch.toLong())
+        if ("guidance" in ditInputs) m["guidance"] = tensor(FloatArray(batch) { guidance }, batch.toLong())
         return m
     }
 
@@ -413,7 +433,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                     }
                     // Guidance, then one Euler step along the predicted flow.
                     val dt = (sig[i] - sig[i + 1]).toFloat() * c.velocitySign
-                    for (k in 0 until n) lat[k] += dt * (v[k] + c.guidance * (v[n + k] - v[k]))
+                    for (k in 0 until n) lat[k] += dt * (v[k] + guidance * (v[n + k] - v[k]))
                     if (i == 0) CrashLog.log("${tag} step 1 in %.2fs".format((System.nanoTime() - t0) / 1e9))
                     progress(Stage.DENOISE, (i + 1f) / calls)
                 }
@@ -497,7 +517,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                         val dt = (sig[i] - sig[i + 1]).toFloat() * c.velocitySign
                         if (guided) {
                             val (vu, vc) = v
-                            for (k in 0 until n) lat[k] += dt * (vu[k] + c.guidance * (vc[k] - vu[k]))
+                            for (k in 0 until n) lat[k] += dt * (vu[k] + guidance * (vc[k] - vu[k]))
                         } else {
                             val vc = v[0]
                             for (k in 0 until n) lat[k] += dt * vc[k]
