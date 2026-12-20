@@ -5,15 +5,17 @@ For every setting: the CPU reference of export_hunyuan_mini.py (image encoder, s
 decoder, coarse-to-fine surface), per-stage CPU times (timing.json) and a picture of the mesh
 from two sides. At the end one sheet per picture puts all settings side by side.
 
-A setting is name:variant:vae:latents:steps[:dino_size] (empty vae = the decoder inside the checkpoint,
+A setting is name:variant:vae:latents:steps[:dino_size[:guidance[:grid_levels]]] (empty vae = the decoder inside the checkpoint,
 latents 0 = the checkpoint's own number; dino_size overrides the image encoder's input size:
-the turbo checkpoint asks for 1022 (5330 image tokens), the regular one for 518 (1370)), e.g.
+the turbo checkpoint asks for 1022 (5330 image tokens), the regular one for 518 (1370); guidance
+0 = 5.0; grid_levels 0 = 2 (64 -> 256, the app's grid), 3 = 512), e.g.
   regular:hunyuan3d-dit-v2-mini::0:30
   turbo:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:0:5
 
   python hn_turbo_compare.py --weights W --images a.png,b.png --isnet isnet.onnx --out out --settings "..."
 """
 import argparse
+import functools
 import gc
 import json
 import os
@@ -23,6 +25,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import export_hunyuan_mini as eh  # noqa: E402
+
+SAMPLE, EXTRACT = eh.sample, eh.extract
 
 
 def render(mesh_path, size=384, views=((35, 20), (125, 20))):
@@ -70,6 +74,23 @@ def mesh_stats(path):
             "extent": [round(float(x), 3) for x in m.extents]}
 
 
+def occ128(pipe, d):
+    """Inside/outside on a 129^3 grid from the saved latents, to compare settings with each other."""
+    import torch
+    lat = torch.from_numpy(np.load(os.path.join(d, "reference_latents.npy")))
+    with torch.no_grad():
+        kv = eh.VaeKv(pipe)(lat)
+    q = eh.VaeQuery(pipe)
+    g = np.linspace(-eh.BOUNDS, eh.BOUNDS, 129, dtype=np.float32)
+    pts = np.stack(np.meshgrid(g, g, g, indexing="ij"), -1).reshape(-1, 3)
+    out = []
+    for s in range(0, len(pts), eh.QUERY_CHUNK):
+        e = torch.from_numpy(eh.point_embed(pts[None, s:s + eh.QUERY_CHUNK], pipe.vcfg["num_freqs"]))
+        with torch.no_grad():
+            out.append(q(kv, e)[0, :, 0].numpy())
+    return np.concatenate(out) < 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--weights", required=True)
@@ -90,9 +111,14 @@ def main():
         if rest and int(rest[0]):
             pipe.image_size = int(rest[0])
             pipe.cond_tokens = (pipe.image_size // 14) ** 2 + 1
+        guidance = float(rest[1]) if len(rest) > 1 and float(rest[1]) > 0 else eh.GUIDANCE
+        levels = int(rest[2]) if len(rest) > 2 and int(rest[2]) > 0 else 2
+        # reference() calls these module functions by name, so the setting goes in through them
+        eh.sample = functools.partial(SAMPLE, guidance=guidance)
+        eh.extract = functools.partial(EXTRACT, levels=levels)
         steps = int(steps) or pipe.default_steps
         print(f"=== {name}: {variant} vae={vae or 'checkpoint'} latents={pipe.n_latents} steps={steps} "
-              f"image size {pipe.image_size} ({pipe.cond_tokens} tokens) "
+              f"image size {pipe.image_size} ({pipe.cond_tokens} tokens) guidance {guidance} grid {64 << levels} "
               f"guidance={'embedded' if pipe.guidance_embed else 'cfg'} consistency={pipe.consistency}", flush=True)
         print("decoder config:", {k: v for k, v in pipe.vcfg.items() if not isinstance(v, dict)}, flush=True)
         for img in images:
@@ -104,8 +130,10 @@ def main():
                 t = json.load(f)
             st = mesh_stats(os.path.join(d, "reference.glb"))
             render(os.path.join(d, "reference.glb")).save(os.path.join(d, "render.png"))
+            np.save(os.path.join(d, "occ128.npy"), occ128(pipe, d))
             report.setdefault(tag, {})[name] = {"timing": t, "mesh": st, "steps": steps, "latents": pipe.n_latents,
-                                                "image_tokens": pipe.cond_tokens}
+                                                "image_tokens": pipe.cond_tokens, "guidance": guidance,
+                                                "grid": 64 << levels}
             print(name, tag, json.dumps(report[tag][name]), flush=True)
         del pipe
         gc.collect()

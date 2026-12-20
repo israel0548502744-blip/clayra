@@ -37,9 +37,16 @@ jobs:
       fail-fast: false
       matrix:
         setting:
-          # the turbo checkpoint's own image size is 1022 (5330 image tokens, run 50510366417 has
-          # regular / turbo / turbo1024 / turbo512 at that size); these use the regular 518 (1370)
-          - "turbo518_512:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5:518"
+          # Quality settings for the phone's turbo pack (512 latents, image at 518), Dec 20:
+          # steps, guidance, latents and grid. Baseline = q_s5.
+          - "q_s5:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5:518"
+          - "q_s8:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:8:518"
+          - "q_s12:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:12:518"
+          - "q_s20:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:20:518"
+          - "q_g3:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5:518:3"
+          - "q_g8:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5:518:8"
+          - "q_lat1024_s8:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:1024:8:518"
+          - "q_grid512:hunyuan3d-dit-v2-mini-turbo:hunyuan3d-vae-v2-mini-turbo:512:5:518:0:3"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,7 +84,7 @@ jobs:
           curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$EXAMPLES" | python -c "import json,sys; [print(f['download_url']) for f in sorted(json.load(sys.stdin), key=lambda f: f['name']) if f['name'].lower().endswith(('.png','.jpg','.jpeg','.webp'))]" > /mnt/w/img/list.txt
           cat /mnt/w/img/list.txt
           # the regular pack's reference picture + two more (first and fifth in name order)
-          for u in $(grep -E "hjswed" /mnt/w/img/list.txt) $(sed -n '1p;5p' /mnt/w/img/list.txt); do curl -fsSL -o /mnt/w/img/$(basename "$u") "$u"; done
+          for u in $(grep -E "hjswed|uegvsd" /mnt/w/img/list.txt) $(sed -n '3p' /mnt/w/img/list.txt); do curl -fsSL -o /mnt/w/img/$(basename "$u") "$u"; done
           curl -fsSL -o /mnt/w/isnet.onnx "$ISNET"
           ls -la /mnt/w/img
       - name: Compare on the CPU (app algorithm)
@@ -99,6 +106,6 @@ jobs:
           cp compare.json /mnt/w/up/${n}_compare.json
           for d in */; do t=${d%/}; [ -d "$t/$n" ] || continue
             cp $t/$n/render.png /mnt/w/up/${n}_${t}_render.png; cp $t/$n/reference.glb /mnt/w/up/${n}_${t}.glb
-            cp $t/$n/reference_input.png /mnt/w/up/input_${t}.png; done
+            cp $t/$n/reference_input.png /mnt/w/up/input_${t}.png; cp $t/$n/occ128.npy /mnt/w/up/${n}_${t}_occ128.npy; done
           gh release upload $TEST_TAG /mnt/w/up/* --clobber -R ${{ github.repository }}
 
