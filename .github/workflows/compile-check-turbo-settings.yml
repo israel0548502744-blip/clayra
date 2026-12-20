@@ -1,0 +1,27 @@
+name: Compile check (turbo-settings branch, no release)
+
+# Builds the Clayra APK from this branch to check that it compiles. Publishes nothing.
+on:
+  push:
+    branches: ["turbo-settings"]
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Background-removal model (needed by the build)
+        run: curl -fsSL -o android/app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Compile
+        run: GITHUB_RUN_NUMBER=999 gradle -p android assembleGithubRelease --no-daemon
