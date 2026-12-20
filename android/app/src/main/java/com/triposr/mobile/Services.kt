@@ -75,7 +75,8 @@ object Settings {
     fun densityThreshold(ctx: Context) = prefs(ctx).getFloat("density_threshold", TripoEngine.DENSITY_THRESHOLD)
     fun setDensityThreshold(ctx: Context, v: Float) = prefs(ctx).edit().putFloat("density_threshold", v).apply()
 
-    fun resetAdvanced(ctx: Context) = prefs(ctx).edit().remove("smooth_strength").remove("density_threshold").remove("sg_steps").remove("sg_guidance_interval").apply()
+    fun resetAdvanced(ctx: Context) = prefs(ctx).edit().remove("smooth_strength").remove("density_threshold").remove("sg_steps").remove("sg_guidance_interval")
+        .remove("turbo_steps").remove("turbo_guidance").remove("random_seed").apply()
 
     /**
      * Which model generates the shape: the one chosen, else the stronger one (TripoSG) when it is
@@ -92,6 +93,25 @@ object Settings {
     fun sgSteps(ctx: Context) = prefs(ctx).getInt("sg_steps", DEFAULT_SG_STEPS)
     fun setSgSteps(ctx: Context, v: Int) = prefs(ctx).edit().putInt("sg_steps", v).apply()
     const val DEFAULT_SG_STEPS = 10
+
+    /** Advanced, Hunyuan Turbo only: denoising steps. 5 is what the model was distilled for; more
+     *  steps follow the same consistency schedule (convert/hn_turbo_compare.py, Dec 20: a little
+     *  cleaner up to ~12, about half a second per extra step on the S25 Ultra). */
+    fun turboSteps(ctx: Context) = prefs(ctx).getInt("turbo_steps", DEFAULT_TURBO_STEPS).coerceIn(TURBO_STEPS)
+    fun setTurboSteps(ctx: Context, v: Int) = prefs(ctx).edit().putInt("turbo_steps", v.coerceIn(TURBO_STEPS)).apply()
+    const val DEFAULT_TURBO_STEPS = 5
+    val TURBO_STEPS = 5..20
+
+    /** Advanced, Hunyuan Turbo only: guidance strength (the model takes it as an input). Higher:
+     *  sharper, more pronounced details; lower: softer surface. 5 is Tencent's default. */
+    fun turboGuidance(ctx: Context) = prefs(ctx).getFloat("turbo_guidance", DEFAULT_TURBO_GUIDANCE).coerceIn(3f, 8f)
+    fun setTurboGuidance(ctx: Context, v: Float) = prefs(ctx).edit().putFloat("turbo_guidance", v.coerceIn(3f, 8f)).apply()
+    const val DEFAULT_TURBO_GUIDANCE = 5f
+
+    /** Advanced, Hunyuan models: a new random start for every run (another shape from the same
+     *  picture) instead of the fixed seed 0 (the same picture always gives the same shape). */
+    fun randomSeed(ctx: Context) = prefs(ctx).getBoolean("random_seed", false)
+    fun setRandomSeed(ctx: Context, v: Boolean) = prefs(ctx).edit().putBoolean("random_seed", v).apply()
 
     /**
      * Advanced, TripoSG only: guidance (the extra "without the image" pass) only on the middle
@@ -125,7 +145,8 @@ object Settings {
     fun describe(ctx: Context) =
         "backend=${backendChoice(ctx) ?: "AUTO"}, quality=${quality(ctx)}, removeBg=${removeBackground(ctx)}, " +
             "smooth=${smooth(ctx)}x${smoothStrength(ctx)}, density=${densityThreshold(ctx)}, texture=${bakeTexture(ctx)}, " +
-            "generator=${generator(ctx)}, sgSteps=${sgSteps(ctx)}, sgGuidanceInterval=${sgGuidanceInterval(ctx)}"
+            "generator=${generator(ctx)}, sgSteps=${sgSteps(ctx)}, sgGuidanceInterval=${sgGuidanceInterval(ctx)}, " +
+            "turboSteps=${turboSteps(ctx)}, turboGuidance=${turboGuidance(ctx)}, randomSeed=${randomSeed(ctx)}"
 }
 
 enum class Quality(val label: String, val resolution: Int, val hint: String) {

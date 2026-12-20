@@ -133,14 +133,24 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
         val plan = model.plan(ctx)
         plan?.let { CrashLog.log("Profile ${model.id}: max triangles ${it.maxTriangles}, texture ≤${it.textureMax}, kept DiT parts ~${it.keptParts}, lowered ${it.lowered}") }
         return SgEngine(ctx, model).use { sg ->
-            val steps = if (tripoSG) Settings.sgSteps(ctx) else sg.config.defaultSteps
+            val turbo = model == Generator.HUNYUAN_TURBO
+            val steps = when {
+                tripoSG -> Settings.sgSteps(ctx)
+                turbo && sg.config.pcmTimesteps > 0 -> Settings.turboSteps(ctx)
+                else -> sg.config.defaultSteps
+            }
+            if (turbo) sg.guidance = Settings.turboGuidance(ctx)
+            val seed = if (!tripoSG && Settings.randomSeed(ctx)) java.util.Random().nextInt(1_000_000).toLong() else 0L
+            CrashLog.log("${model.label}: steps ${steps}, guidance ${sg.guidance}, seed ${seed}")
             val smart = tripoSG && Settings.sgGuidanceInterval(ctx)
-            val out = sg.generate(cut, steps, seed = 0L, smoothIterations = if (job.smooth) Settings.smoothStrength(ctx) else 0,
+            val out = sg.generate(cut, steps, seed = seed, smoothIterations = if (job.smooth) Settings.smoothStrength(ctx) else 0,
                 guidanceInterval = smart, texture = Settings.bakeTexture(ctx),
                 progress = { s, p -> job.stage(s, p, s.label) }, cancelled = job.cancelled,
                 maxTriangles = plan?.maxTriangles ?: SgEngine.MAX_TRIANGLES, maxTexture = plan?.textureMax ?: 3072)
             val quality = if (tripoSG) tr("TripoSG · {0} צעדים", steps) + (if (smart) tr(" · הכוונה חכמה") else "")
-                else tr("{0} · {1} צעדים", model.label, steps)
+                else tr("{0} · {1} צעדים", model.label, steps) +
+                    (if (turbo && sg.guidance != sg.config.guidance) tr(" · חדות {0}", "%.1f".format(Locale.US, sg.guidance)) else "") +
+                    (if (seed != 0L) tr(" · וריאציה {0}", seed) else "")
             EngineResult(out.mesh, out.timings, Backend.NPU, quality)
         }
     }

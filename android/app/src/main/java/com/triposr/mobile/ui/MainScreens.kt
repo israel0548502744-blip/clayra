@@ -632,6 +632,9 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator) {
     var smartGuidance by remember { mutableStateOf(Settings.sgGuidanceInterval(ctx)) }
     var strength by remember { mutableFloatStateOf(Settings.smoothStrength(ctx).toFloat()) }
     var density by remember { mutableFloatStateOf(Settings.densityThreshold(ctx)) }
+    var turboSteps by remember { mutableFloatStateOf(Settings.turboSteps(ctx).toFloat()) }
+    var turboGuidance by remember { mutableFloatStateOf(Settings.turboGuidance(ctx)) }
+    var randomSeed by remember { mutableStateOf(Settings.randomSeed(ctx)) }
     Section {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open = !open }.padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -669,6 +672,30 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator) {
                     ToggleRow(tr("הכוונה חכמה (ניסיוני)"),
                         tr("מדלג על חישוב ההשוואה בחלק מהצעדים: כ-15% מהר יותר, הצורה כמעט זהה (98–99%)."),
                         smartGuidance) { smartGuidance = it; Settings.setSgGuidanceInterval(ctx, it) }
+                } else if (generator == Generator.HUNYUAN_TURBO) {
+                    // Measured Dec 20 (hn_turbo_compare.py on the PC, timings from the S25 Ultra's log).
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((n, label) in listOf(5 to tr("רגיל"), 10 to tr("גבוהה"), 20 to tr("מקסימלית"))) {
+                            val on = turboSteps.roundToInt() == n
+                            Text(label, color = if (on) Color.White else C.Sub, fontSize = 13.sp,
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(50))
+                                    .background(if (on) C.Violet else C.veil(0x14))
+                                    .pressable { turboSteps = n.toFloat(); Settings.setTurboSteps(ctx, n) }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp), textAlign = TextAlign.Center)
+                        }
+                    }
+                    Text(tr("צעדי בנייה: {0}", turboSteps.roundToInt()) + if (turboSteps.roundToInt() == Settings.DEFAULT_TURBO_STEPS) tr(" (ברירת מחדל)") else "",
+                        color = C.Text, fontSize = 14.sp)
+                    Slider(turboSteps, { turboSteps = it.roundToInt().toFloat() }, valueRange = 5f..20f,
+                        onValueChangeFinished = { Settings.setTurboSteps(ctx, turboSteps.roundToInt()) }, colors = sliderColors())
+                    Text(tr("כל צעד נוסף מוסיף כחצי שנייה. הצורה נקייה מעט יותר, והשיפור קטן מעבר ל-10 צעדים."), color = C.Sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(tr("חדות פרטים: {0}", "%.1f".format(java.util.Locale.US, turboGuidance)) +
+                        if (turboGuidance == Settings.DEFAULT_TURBO_GUIDANCE) tr(" (ברירת מחדל)") else "", color = C.Text, fontSize = 14.sp)
+                    Slider(turboGuidance, { turboGuidance = (it * 2).roundToInt() / 2f }, valueRange = 3f..8f,
+                        onValueChangeFinished = { Settings.setTurboGuidance(ctx, turboGuidance) }, colors = sliderColors())
+                    Text(tr("גבוה: פרטים חדים ובולטים יותר. נמוך: משטח רך וחלק יותר. לא משנה את הזמן."), color = C.Sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
                 } else if (generator == Generator.TRIPOSR) {
                     Text(tr("עובי ומילוי: %.0f").format(density) + if (density == TripoEngine.DENSITY_THRESHOLD) tr(" (ברירת מחדל)") else "",
                         color = C.Text, fontSize = 14.sp)
@@ -677,10 +704,16 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator) {
                     Text(tr("נמוך: מודל מלא יותר וחלקים דקים עבים יותר, טוב להדפסה. גבוה: מודל רזה וחד יותר."),
                         color = C.Sub, fontSize = 12.sp)
                 }
+                if (generator == Generator.HUNYUAN_TURBO || generator == Generator.HUNYUAN_MINI) {
+                    ToggleRow(tr("תוצאה אחרת בכל יצירה"),
+                        tr("כבוי: אותה תמונה נותנת תמיד אותה צורה. דולק: כל יצירה מתחילה ממקום אחר ונותנת צורה קצת שונה, טוב לנסות שוב כשהתוצאה לא יצאה טוב."),
+                        randomSeed) { randomSeed = it; Settings.setRandomSeed(ctx, it) }
+                }
                 SoftButton(tr("אפס לברירת מחדל"), Modifier.fillMaxWidth()) {
                     Settings.resetAdvanced(ctx)
                     strength = Settings.DEFAULT_SMOOTH.toFloat(); density = TripoEngine.DENSITY_THRESHOLD
                     steps = Settings.DEFAULT_SG_STEPS.toFloat()
+                    turboSteps = Settings.DEFAULT_TURBO_STEPS.toFloat(); turboGuidance = Settings.DEFAULT_TURBO_GUIDANCE; randomSeed = false
                 }
             }
         }
