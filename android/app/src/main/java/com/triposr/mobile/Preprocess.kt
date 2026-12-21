@@ -103,7 +103,7 @@ object Preprocess {
      * Inputs for [ImageCheck]: the cut-out's alpha at ≤ 256 px (only when there is a mask), and a
      * full-resolution centre crop of the original for the pixel-noise test.
      */
-    fun check(src: Bitmap, cut: Bitmap, masked: Boolean, info: SourceInfo): ImageCheck.Result {
+    fun check(src: Bitmap, cut: Bitmap, masked: Boolean, info: SourceInfo, upscaleOffered: Boolean = false): ImageCheck.Result {
         val scale = 256f / maxOf(cut.width, cut.height)
         val w = (cut.width * scale).toInt().coerceAtLeast(1); val h = (cut.height * scale).toInt().coerceAtLeast(1)
         // A failed segmentation can keep almost every pixel, so trust [masked] rather than transparency.
@@ -113,7 +113,50 @@ object Preprocess {
         } else null
         val cw = minOf(src.width, 512); val ch = minOf(src.height, 512)
         val crop = IntArray(cw * ch).also { src.getPixels(it, 0, cw, (src.width - cw) / 2, (src.height - ch) / 2, cw, ch) }
-        return ImageCheck.analyze(w, h, alpha, crop, src.width, src.height, info)
+        val obj = alpha?.let { runCatching { objectPixels(cut, it, w, h) }.getOrNull() }
+        return ImageCheck.analyze(w, h, alpha, crop, src.width, src.height, info, obj, upscaleOffered)
+    }
+
+    /** The object's bounding box (from the small [alpha]) cut from [cut] at up to 512 px, for blur / exposure / size tips. */
+    private fun objectPixels(cut: Bitmap, alpha: IntArray, w: Int, h: Int): ImageCheck.ObjectPixels? {
+        var x1 = w; var y1 = h; var x2 = -1; var y2 = -1
+        for (i in alpha.indices) if (alpha[i] >= MaskTools.CORE) {
+            val x = i % w; val y = i / w
+            if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y
+        }
+        if (x2 < 0) return null
+        val sx = cut.width / w.toFloat(); val sy = cut.height / h.toFloat()
+        val l = (x1 * sx).toInt().coerceIn(0, cut.width - 1); val t = (y1 * sy).toInt().coerceIn(0, cut.height - 1)
+        val r = ((x2 + 1) * sx).toInt().coerceIn(l + 1, cut.width); val b = ((y2 + 1) * sy).toInt().coerceIn(t + 1, cut.height)
+        val bw = r - l; val bh = b - t
+        val f = minOf(1f, 512f / maxOf(bw, bh))
+        val ow = (bw * f).toInt().coerceAtLeast(1); val oh = (bh * f).toInt().coerceAtLeast(1)
+        val box = Bitmap.createBitmap(cut, l, t, bw, bh)
+        val small = if (f < 1f) Bitmap.createScaledBitmap(box, ow, oh, true) else box
+        val px = IntArray(ow * oh).also { small.getPixels(it, 0, ow, 0, 0, ow, oh) }
+        return ImageCheck.ObjectPixels(ow, oh, px, maxOf(bw, bh))
+    }
+
+    /**
+     * Mask cleanup before framing (quality report A2): keeps the largest part of the cut-out plus
+     * parts at least 15% of its size (and bits right next to them), so a shadow blob or a speck in
+     * a corner no longer widens the crop. Works on a ≤ 384 px copy of the mask; returns [cut]
+     * itself when nothing is dropped.
+     */
+    fun cleanCut(cut: Bitmap): Bitmap {
+        val t0 = System.nanoTime()
+        val scale = minOf(1f, 384f / maxOf(cut.width, cut.height))
+        val w = (cut.width * scale).toInt().coerceAtLeast(1); val h = (cut.height * scale).toInt().coerceAtLeast(1)
+        val small = if (scale < 1f) Bitmap.createScaledBitmap(cut, w, h, true) else cut
+        val alpha = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
+        for (i in alpha.indices) alpha[i] = alpha[i] ushr 24
+        val c = MaskTools.cleanup(alpha, w, h)
+        if (c.dropped == 0) return cut
+        val W = cut.width; val H = cut.height
+        val px = IntArray(W * H).also { cut.getPixels(it, 0, W, 0, 0, W, H) }
+        val changed = MaskTools.applyKeep(px, W, H, c.keep, w, h)
+        CrashLog.log("Mask cleanup: kept ${c.kept} of ${c.parts} parts, cleared ${changed} px in %.0f ms".format((System.nanoTime() - t0) / 1e6))
+        return if (changed == 0) cut else Bitmap.createBitmap(px, W, H, Bitmap.Config.ARGB_8888)
     }
 
     fun toChw(bmp: Bitmap): FloatArray {

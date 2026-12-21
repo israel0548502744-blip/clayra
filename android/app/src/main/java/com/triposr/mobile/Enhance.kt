@@ -107,7 +107,10 @@ object Enhance {
     }
 
     /** Foreground mask (0..255 per pixel of the original image) for the tapped points. */
-    fun samMask(ctx: Context, img: SamImage, points: List<Pair<Float, Float>>): IntArray {
+    fun samMask(ctx: Context, img: SamImage, points: List<Pair<Float, Float>>): IntArray = samMaskScored(ctx, img, points).first
+
+    /** [samMask] plus MobileSAM's own predicted IoU for the mask (0..1; 1 when the graph doesn't give one). */
+    fun samMaskScored(ctx: Context, img: SamImage, points: List<Pair<Float, Float>>): Pair<IntArray, Float> {
         val s = session(Extras.file(ctx, Extras.TAP, 1))
         val n = points.size + 1  // plus the padding point SAM expects without a box
         val coords = FloatArray(n * 2); val labels = FloatArray(n)
@@ -120,9 +123,11 @@ object Enhance {
             "mask_input" to tensor(FloatArray(256 * 256), 1, 1, 256, 256),
             "has_mask_input" to tensor(floatArrayOf(0f), 1),
             "orig_im_size" to tensor(floatArrayOf(img.height.toFloat(), img.width.toFloat()), 2),
-        ))[0]
+        ))
+        val logits = out[0]
+        val iou = out.getOrNull(1)?.firstOrNull() ?: 1f
         // Logits -> soft alpha (a little feathering along the edge).
-        return IntArray(img.width * img.height) { i -> ((out[i] * 2f + 0.5f).coerceIn(0f, 1f) * 255f).roundToInt() }
+        return IntArray(img.width * img.height) { i -> ((logits[i] * 2f + 0.5f).coerceIn(0f, 1f) * 255f).roundToInt() } to iou
     }
 
     /** [src] with [mask] as its alpha channel. */
