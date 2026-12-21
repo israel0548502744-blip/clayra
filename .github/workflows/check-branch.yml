@@ -1,0 +1,32 @@
+name: Check a work branch (compile + unit tests, no release)
+
+# Every branch except main: compiles the Clayra build and runs the JVM unit tests, so work can be
+# checked before it is merged. Publishes nothing.
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download background-removal model (U2-Net-p, 4.6 MB, from rembg)
+        run: curl -fsSL -o android/app/src/main/assets/u2netp.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - name: Compile and run unit tests
+        run: gradle -p android compileGithubReleaseKotlin testGithubReleaseUnitTest --no-daemon --continue
+      - name: Test report summary
+        if: always()
+        run: |
+          for f in android/app/build/test-results/testGithubReleaseUnitTest/*.xml; do
+            [ -f "$f" ] && grep -o '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f"
+          done || true
