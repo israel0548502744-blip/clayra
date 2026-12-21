@@ -746,7 +746,8 @@ fun ProcessingScreen() {
     val ctx = LocalContext.current
     val job = AppState.job
     if (job == null) {
-        LaunchedEffect(Unit) { AppState.back() }
+        // Only while this is still the screen on show (see AppState.processingWithoutJob).
+        LaunchedEffect(Unit) { AppState.processingWithoutJob() }
         return
     }
     val img = AppState.framed ?: AppState.input
@@ -767,23 +768,14 @@ fun ProcessingScreen() {
             }
 
             if (job.error != null) {
-                Section {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Warning, null, tint = C.Red)
-                        Spacer(Modifier.width(8.dp))
-                        Text(tr("היצירה נכשלה"), color = C.Text, fontWeight = FontWeight.Bold)
-                    }
-                    Text(job.error, color = C.Sub, fontSize = 14.sp)
-                    GradientButton(tr("העתק פרטי שגיאה"), Modifier.fillMaxWidth(), icon = Icons.Rounded.ContentCopy) {
-                        Actions.copy(ctx, CrashLog.lastError ?: CrashLog.diagnostics(), tr("פרטי השגיאה"))
-                    }
-                    if (!BuildConfig.LAB && job.backend != Backend.CPU) {
-                        val next = Backend.entries[job.backend.ordinal + 1]
-                        SoftButton(tr("נסה שוב עם {0}", next.short), Modifier.fillMaxWidth()) {
-                            Settings.setBackendChoice(ctx, next)
-                            AppState.back()
-                            AppState.start(next, Settings.quality(ctx), Settings.removeBackground(ctx), Settings.smooth(ctx))
-                        }
+                // The reason in plain words, with a button that does what it says (Failures).
+                FailurePanel(job)
+                if (!BuildConfig.LAB && job.backend != Backend.CPU) {
+                    val next = Backend.entries[job.backend.ordinal + 1]
+                    SoftButton(tr("נסה שוב עם {0}", next.short), Modifier.fillMaxWidth()) {
+                        Settings.setBackendChoice(ctx, next)
+                        AppState.back()
+                        AppState.start(next, Settings.quality(ctx), Settings.removeBackground(ctx), Settings.smooth(ctx))
                     }
                 }
             } else {
@@ -816,7 +808,7 @@ fun ProcessingScreen() {
         }
         Box(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
             if (job.error == null) SoftButton(tr("ביטול"), Modifier.fillMaxWidth()) { AppState.cancel() }
-            else SoftButton(tr("חזרה"), Modifier.fillMaxWidth()) { AppState.job = null; AppState.back() }
+            else SoftButton(tr("חזרה"), Modifier.fillMaxWidth()) { AppState.leaveFailed() }
         }
     }
 }

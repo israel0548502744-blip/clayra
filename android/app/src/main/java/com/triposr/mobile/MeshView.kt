@@ -49,6 +49,7 @@ class MeshView(context: Context) : GLSurfaceView(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         lastMesh = null; editor = null; onBrush = null; onStroke = null
+        renderer.spinStart = 0L; renderer.onSpinEnd = null
         renderer.forget()
     }
 
@@ -214,8 +215,26 @@ class MeshView(context: Context) : GLSurfaceView(context) {
         renderer.lighting = lighting
         renderer.grid = grid
         renderer.autoRotate = autoRotate
-        renderMode = if (autoRotate) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+        renderMode = if (autoRotate || renderer.spinStart != 0L) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
         requestRender()
+    }
+
+    /**
+     * Turns the model around once, slowly at both ends ([ms] long), as a fresh model opens. Any touch
+     * stops it where it is.
+     */
+    fun spinOnce(ms: Long = 3000L) {
+        renderer.spinMs = ms
+        renderer.onSpinEnd = { post { if (renderer.spinStart == 0L && !renderer.autoRotate) renderMode = RENDERMODE_WHEN_DIRTY } }
+        renderer.spinStart = SPIN_PENDING
+        renderMode = RENDERMODE_CONTINUOUSLY
+    }
+
+    private fun stopSpin() {
+        if (renderer.spinStart == 0L) return
+        renderer.spinStart = 0L
+        if (!renderer.autoRotate) renderMode = RENDERMODE_WHEN_DIRTY
+        CrashLog.log("Welcome turn stopped by a touch")
     }
 
     fun resetView() {
@@ -225,6 +244,7 @@ class MeshView(context: Context) : GLSurfaceView(context) {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) stopSpin()
         scaleDetector.onTouchEvent(e)
         val ed = editor
         if (ed != null && tool != Tool.ROTATE && tool != Tool.STRETCH && brushTouch(ed, e)) {
@@ -281,6 +301,8 @@ internal object Scratch {
     }
 }
 
+internal const val SPIN_PENDING = -1L
+
 internal class MeshRenderer : GLSurfaceView.Renderer {
     @Volatile var yaw = 30f
     @Volatile var pitch = 15f
@@ -292,6 +314,24 @@ internal class MeshRenderer : GLSurfaceView.Renderer {
     @Volatile var lighting = true
     @Volatile var grid = true
     @Volatile var autoRotate = false
+
+    // ---- one welcome turn (fresh models): starts on the first frame that has the model, ends after [spinMs]
+    /** 0 = no turn; [SPIN_PENDING] = starts on the next frame with the model; else the start (nanoTime). */
+    @Volatile var spinStart = 0L
+    @Volatile var spinMs = 3000L
+    private var spinFrom = 0f
+    /** Called on the GL thread when a turn ends by itself. */
+    @Volatile var onSpinEnd: (() -> Unit)? = null
+
+    private fun spinStep() {
+        val s = spinStart
+        if (s == 0L || indexCount == 0) return
+        val now = System.nanoTime()
+        if (s == SPIN_PENDING) { spinFrom = yaw; spinStart = now; return }
+        val t = (now - s) / 1e6f / spinMs
+        yaw = spinFrom + 360f * ResultHints.spinEase(t)
+        if (t >= 1f) { yaw = spinFrom; spinStart = 0L; onSpinEnd?.invoke() }
+    }
 
     private var program = 0
     private val vbo = IntArray(7) // pos, normal, color, tri idx, line idx, grid, uv
@@ -493,6 +533,7 @@ internal class MeshRenderer : GLSurfaceView.Renderer {
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         if (indexCount == 0 && current == null) return
         if (autoRotate) yaw += 0.4f
+        spinStep()
         Matrix.setLookAtM(view, 0, panX, panY + 0.1f, distance, panX, panY, 0f, 0f, 1f, 0f)
         Matrix.setIdentityM(model, 0)
         Matrix.rotateM(model, 0, pitch, 1f, 0f, 0f)

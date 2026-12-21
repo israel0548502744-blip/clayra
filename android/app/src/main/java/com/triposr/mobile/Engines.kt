@@ -23,6 +23,8 @@ class EngineJob(
     val cancelled: () -> Boolean,
     /** Called before a processor is tried, so a native crash can be traced to it. */
     val onAttempt: (Backend) -> Unit,
+    /** A diffusion model draws a random seed for this run only ("try another seed"), whatever the setting says. */
+    val newSeed: Boolean = false,
 )
 
 /** What a model made, and where it actually ran. */
@@ -140,7 +142,8 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
                 else -> sg.config.defaultSteps
             }
             if (turbo) sg.guidance = Settings.turboGuidance(ctx)
-            val seed = if (!tripoSG && Settings.randomSeed(ctx)) java.util.Random().nextInt(1_000_000).toLong() else 0L
+            // Never 0 when drawn: 0 is the fixed seed, and "another seed" must give another shape.
+            val seed = if (!tripoSG && (Settings.randomSeed(ctx) || job.newSeed)) 1L + java.util.Random().nextInt(999_999) else 0L
             CrashLog.log("${model.label}: steps ${steps}, guidance ${sg.guidance}, seed ${seed}")
             val smart = tripoSG && Settings.sgGuidanceInterval(ctx)
             val out = sg.generate(cut, steps, seed = seed, smoothIterations = if (job.smooth) Settings.smoothStrength(ctx) else 0,
