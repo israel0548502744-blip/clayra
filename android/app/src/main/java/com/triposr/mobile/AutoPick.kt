@@ -17,10 +17,17 @@ import android.graphics.Bitmap
 object AutoPick {
     class Pick(val mask: IntArray, val point: Pair<Float, Float>, val score: MaskTools.Score, val iou: Float)
 
-    /** Whether the cut-out needs it: background failed, a screenshot, or a low mask score. */
-    fun wanted(check: ImageCheck.Result): Boolean = check.mask != null && (
-        ImageIssue.BACKGROUND_FAILED in check.issues || ImageIssue.SCREENSHOT in check.issues ||
-            (check.score?.value ?: 1f) < MaskTools.LOW_SCORE)
+    /** Whether the cut-out needs it: background failed, a low mask score, or a screenshot without a clean cut-out. */
+    fun wanted(check: ImageCheck.Result): Boolean {
+        if (check.mask == null) return false
+        val score = check.score?.value ?: 1f
+        // A screenshot whose cut-out already looks clean keeps it (MobileSAM's edge is not better).
+        return ImageIssue.BACKGROUND_FAILED in check.issues || score < MaskTools.LOW_SCORE ||
+            (ImageIssue.SCREENSHOT in check.issues && score < CLEAN_SCORE)
+    }
+
+    /** A mask score this high counts as a clean cut-out. */
+    const val CLEAN_SCORE = 0.75f
 
     /** Picks the object in [work]; null when no candidate gives a believable mask. [encode] returns the (cached) SAM embedding of [work]. */
     fun run(ctx: Context, work: Bitmap, check: ImageCheck.Result, encode: () -> Enhance.SamImage): Pick? {
@@ -54,8 +61,8 @@ object AutoPick {
         for (c in candidates) {
             val td = System.nanoTime()
             val p = (c.first + 0.5f) * work.width / w to (c.second + 0.5f) * work.height / h
-            val (mask, iou) = Enhance.samMaskScored(ctx, emb, listOf(p))
-            val small = MaskTools.resample(mask, work.width, work.height, w, h)
+            // Compared at the check's small size; only the winner is decoded at full size.
+            val (small, iou) = Enhance.samMaskScored(ctx, emb, listOf(p), w, h)
             val sc = MaskTools.score(small, w, h)
             val hit = small[c.second * w + c.first] >= MaskTools.CORE
             // A solid rectangle is usually the photo inside a screenshot, not the object in it.
@@ -64,10 +71,10 @@ object AutoPick {
             val ok = hit && sc.coverage in 0.01f..0.85f
             CrashLog.log("Auto pick try at %d,%d of %dx%d: iou=%.2f value=%.2f ok=%s %s in %.0f ms"
                 .format(java.util.Locale.US, c.first, c.second, w, h, iou, value, ok, sc.describe(), (System.nanoTime() - td) / 1e6))
-            if (ok && value > bestValue) { best = Pick(mask, p, sc, iou); bestValue = value }
+            if (ok && value > bestValue) { best = Pick(IntArray(0), p, sc, iou); bestValue = value }
             if (best != null && bestValue >= 0.6f) break
         }
-        val pick = best?.takeIf { bestValue >= 0.3f }
+        val pick = best?.takeIf { bestValue >= 0.3f }?.let { Pick(Enhance.samMask(ctx, emb, listOf(it.point)), it.point, it.score, it.iou) }
         CrashLog.log("Auto pick ${if (pick != null) "chose %.0f,%.0f".format(java.util.Locale.US, pick.point.first, pick.point.second) else "found nothing"}" +
             " (region rows ${region[1]}-${region[3]} of $h, depth=${depth != null}) in %.0f ms (encode %.0f ms, depth %.0f ms)"
                 .format(java.util.Locale.US, (System.nanoTime() - t0) / 1e6, encodeMs, depthMs))
