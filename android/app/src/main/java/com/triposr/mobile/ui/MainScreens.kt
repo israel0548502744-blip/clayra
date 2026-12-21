@@ -611,9 +611,13 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 Text(why, color = if (startError != null) C.Red else C.Amber, fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), textAlign = TextAlign.Center)
             }
-            GradientButton(tr("צור מודל 3D"), Modifier.fillMaxWidth(), sparkles = true,
+            // Several versions of the model, or every model, from this one photo (Variants.kt).
+            VariantOptions(generator, canStart = !AppState.isRunning, canCompare = image != null && !AppState.isRunning) {
+                startError = AppState.startCompare(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
+            }
+            GradientButton(createLabel(generator), Modifier.fillMaxWidth(), sparkles = true,
                 enabled = image != null && modelReady && blocked == null && !AppState.isRunning) {
-                startError = AppState.start(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
+                startError = startCreate(ctx, generator, if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
             }
         }
     }
@@ -790,6 +794,7 @@ fun ProcessingScreen() {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.enter(1)) {
                     GradientText("${(job.overall * 100).toInt()}%", 46.sp, brush = C.Primary)
                     Text(job.status, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    job.batch?.let { BatchLine(it) }
                     Spacer(Modifier.height(6.dp))
                     val sec = if (LocalAnimations.current) rememberElapsed(job.startedAt) else 0L
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -55,11 +55,13 @@ data class JobState(
     val note: String? = null,
     /** The model's name, shown with the shape-building step (that step is shared by the diffusion models). */
     val model: String = "",
+    /** Several results of one photo (Variants.kt): which one runs now; null for a single result. */
+    val batch: Batch? = null,
 ) {
     /** What the user sees for [s]: the shape step names the model that runs it. */
     fun label(s: Stage): String = if (s == Stage.DENOISE && model.isNotEmpty()) tr("בניית הצורה ({0})", model) else s.label
 
-    /** 0..1 over the whole pipeline, weighted by how long each stage usually takes. */
+    /** 0..1 over the whole pipeline, weighted by how long each stage usually takes (over every run of a [batch]). */
     val overall: Float
         get() {
             if (done) return 1f
@@ -68,7 +70,8 @@ data class JobState(
                 if (s.ordinal < stage.ordinal) sum += s.weight
                 else if (s == stage) sum += s.weight * stageProgress
             }
-            return (sum / plan.sumOf { it.weight.toDouble() }.toFloat()).coerceIn(0f, 1f)
+            val one = (sum / plan.sumOf { it.weight.toDouble() }.toFloat()).coerceIn(0f, 1f)
+            return batch?.let { ((it.index + one) / it.total).coerceIn(0f, 1f) } ?: one
         }
 }
 
@@ -105,6 +108,8 @@ data class Project(
     val params: String = "",
     /** Liked by the user: listed under its own tab and never cleared away. */
     val favorite: Boolean = false,
+    /** Several results of the same photo (Variants.kt), main first; empty for a project with one result. */
+    val variants: List<Variant> = emptyList(),
 ) {
     /** Gallery tab: "sr" (fast, triplane models), "sg" (accurate, diffusion models) or "craft". */
     val group: String get() {
@@ -472,6 +477,7 @@ object AppState {
             originalMesh = m
             mesh = m
             project = p
+            variantIndex = 0
             input = null // the next "create" starts from a fresh image
             preview = null
             job = job?.copy(done = true, stageProgress = 1f, status = tr("המודל מוכן!"))
@@ -551,32 +557,20 @@ object AppState {
     }
 
     private fun writeMeta(p: Project) {
-        File(p.dir(app), "meta.json").writeText(JSONObject().apply {
-            put("name", p.name); put("created", p.created); put("backend", p.backend)
-            put("quality", p.quality); put("seconds", p.seconds)
-            put("vertices", p.vertices); put("triangles", p.triangles)
-            put("timings", JSONObject(p.timings)); put("kind", p.kind); put("params", p.params); put("favorite", p.favorite)
-        }.toString())
+        File(p.dir(app), "meta.json").writeText(Variants.toJson(p).toString())
     }
 
     /** Reads saved projects from disk (blocking; snapshot state lists are safe to update from any thread). */
     fun reloadProjects() {
         val list = projectsDir().listFiles()?.mapNotNull { dir ->
-            runCatching {
-                val j = JSONObject(File(dir, "meta.json").readText())
-                val t = j.optJSONObject("timings")
-                val timings = t?.keys()?.asSequence()?.associateWith { t.getDouble(it) } ?: emptyMap()
-                Project(dir.name, j.getString("name"), j.getLong("created"), j.optString("backend"),
-                    j.optString("quality"), j.optDouble("seconds"), j.optInt("vertices"), j.optInt("triangles"), timings,
-                    j.optString("kind"), j.optString("params"), j.optBoolean("favorite"))
-            }.getOrNull()
+            runCatching { Variants.fromJson(dir.name, JSONObject(File(dir, "meta.json").readText())) }.getOrNull()
         }?.sortedByDescending { it.created } ?: emptyList()
         synchronized(projects) { projects.clear(); projects.addAll(list) }
     }
 
     /** Shows a freshly made model (from [start] or [Creations]) with back leading to the gallery. */
     fun showNew(m: Mesh, p: Project) {
-        originalMesh = m; mesh = m; project = p
+        originalMesh = m; mesh = m; project = p; variantIndex = 0
         navigateRoot(Screen.Projects)
         navigate(Screen.Result)
     }
@@ -596,7 +590,7 @@ object AppState {
                 val m = MeshTools.load(file)
                 ensureActive()
                 withContext(Dispatchers.Main) {
-                    originalMesh = m; mesh = m; project = p
+                    originalMesh = m; mesh = m; project = p; variantIndex = 0
                     navigate(Screen.Result)
                 }
                 CrashLog.log("Project loaded in %d ms (texture: %s) · %s".format((System.nanoTime() - t0) / 1_000_000,
@@ -649,24 +643,27 @@ object AppState {
     /** Saves an edited mesh over the project's stored mesh. */
     fun saveEdits(m: Mesh) {
         val p = project ?: return
-        MeshTools.save(m, File(p.dir(app), "mesh.bin"))
-        val n = p.copy(vertices = m.vertexCount, triangles = m.triangleCount)
+        // A project with several results: the edit goes to the one open (Variants.kt).
+        val v = p.allVariants.getOrNull(variantIndex) ?: p.allVariants[0]
+        MeshTools.save(m, File(p.dir(app), v.file))
+        val n = if (p.variants.isEmpty()) p.copy(vertices = m.vertexCount, triangles = m.triangleCount)
+            else p.withVariants(p.variants.map { if (it === v) it.copy(vertices = m.vertexCount, triangles = m.triangleCount) else it })
         writeMeta(n)
         val i = projects.indexOfFirst { it.id == p.id }
         if (i >= 0) projects[i] = n
         project = n
         originalMesh = m
-        scope.launch { drawRender(n, m) }
+        scope.launch { drawRender(n, m, v.renderFile) }
     }
 
     /** Bumped when a project card's picture of the model is (re)drawn. */
     var renders by mutableIntStateOf(0)
 
     /** Draws the card picture of [p]'s model; TripoSG models stay clay-colored, as they open. */
-    fun drawRender(p: Project, m: Mesh) {
+    fun drawRender(p: Project, m: Mesh, file: String = "render.png") {
         runCatching {
             val b = MeshRender.render(m, colors = p.group != "sg")
-            File(p.dir(app), "render.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            File(p.dir(app), file).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
             renders++
         }.onFailure { CrashLog.error("render ${p.id}", it) }
     }
@@ -678,5 +675,276 @@ object AppState {
             CrashLog.log("Drawing the card picture of ${p.id} (${p.triangles} triangles)")
             runCatching { drawRender(p, MeshTools.load(File(p.dir(app), "mesh.bin"))) }
         }
+    }
+
+    // ---------------------------------------------------------------- several results of one photo (Variants.kt)
+
+    /** Which result of [project] the result screen shows (0 = the main one, mesh.bin). */
+    var variantIndex by mutableIntStateOf(0)
+    private var variantLoad: Job? = null
+
+    /** Models this phone can run now (installed, and DeviceProfile offers them), for "compare all models". */
+    fun compareModels(): List<Generator> = Generator.entries.filter { it.ready(app) && it.unavailableReason(app) == null }
+
+    /** [n] versions of [g] from the current picture, each from another seed (one run for a model without seeds). */
+    fun startVersions(g: Generator, n: Int, choice: Backend?, quality: Quality, removeBackground: Boolean, smooth: Boolean): String? {
+        val image = input ?: return null
+        return runBatch(Variants.versionsPlan(g, n, Settings.randomSeed(app)), image, choice, quality, removeBackground, smooth, null)
+    }
+
+    /** The current picture through every model this phone can run, fastest first, in one project. */
+    fun startCompare(choice: Backend?, quality: Quality, removeBackground: Boolean, smooth: Boolean): String? {
+        val image = input ?: return null
+        val plan = Variants.comparePlan(compareModels(), Settings.randomSeed(app))
+        if (plan.isEmpty()) return tr("אין מודל מותקן שהטלפון הזה יכול להריץ")
+        return runBatch(plan, image, choice, quality, removeBackground, smooth, null)
+    }
+
+    /** "עוד גרסה": the open result's model again with a new seed, added to the same project. Errors go to [onError]. */
+    fun moreVariant(onError: (String) -> Unit) {
+        if (isRunning) { navigate(Screen.Processing); return }
+        val p = project ?: return
+        val v = p.allVariants.getOrNull(variantIndex) ?: return
+        val g = Generator.ofKind(v.kind)
+        if (g == null || !Variants.seedable(g)) { onError(tr("המודל הזה נותן תמיד אותה צורה לאותה תמונה, אז אין לו גרסאות אחרות")); return }
+        if (!g.ready(app)) { onError(tr("קודם צריך להוריד את {0} (עוד › מודלים ומעבדים)", g.label)); return }
+        g.unavailableReason(app)?.let { onError(it); return }
+        scope.launch {
+            val src = withContext(Dispatchers.IO) { runCatching { File(p.dir(app), "source.jpg").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) } }.getOrNull() }
+            withContext(Dispatchers.Main) {
+                if (src == null) { onError(tr("התמונה המקורית של המודל הזה לא נשמרה")); return@withContext }
+                val used = p.allVariants.filter { it.kind == v.kind }.map { it.seed }.toSet()
+                val plan = Variants.versionsPlan(g, 1, true, used)
+                runBatch(plan, src, if (BuildConfig.LAB) null else Settings.backendChoice(app), Settings.quality(app),
+                    Settings.removeBackground(app), Settings.smooth(app), p)?.let(onError)
+            }
+        }
+    }
+
+    /** Shows result [i] of the open project; the viewer keeps its camera, so it is the same angle. */
+    fun selectVariant(i: Int) {
+        val p = project ?: return
+        val v = p.allVariants.getOrNull(i) ?: return
+        if (i == variantIndex) return
+        variantLoad?.cancel()
+        variantLoad = scope.launch {
+            try {
+                val t0 = System.nanoTime()
+                val m = MeshTools.load(File(p.dir(app), v.file))
+                ensureActive()
+                withContext(Dispatchers.Main) {
+                    if (project?.id == p.id) { originalMesh = m; mesh = m; variantIndex = i }
+                }
+                CrashLog.log("Variant ${i + 1}/${p.variantCount} of ${p.id} (${v.kind} seed=${v.seed}, ${v.triangles} triangles) in %d ms · %s"
+                    .format((System.nanoTime() - t0) / 1_000_000, CrashLog.mem()))
+            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: Throwable) {
+                CrashLog.error("open variant ${v.file}", e)
+                notice = tr("לא הצלחתי לפתוח את הגרסה: {0}", e.message)
+            }
+        }
+    }
+
+    /** Makes result [i] the project's main one (its card, mesh.bin); [dropOthers] also deletes every other result. */
+    fun keepVariant(i: Int, dropOthers: Boolean) {
+        val p = project ?: return
+        scope.launch(Dispatchers.IO) {
+            val dir = p.dir(app)
+            val (list, swaps) = Variants.makeMain(p.allVariants, i)
+            runCatching {
+                for ((a, b) in swaps) swapFiles(dir, a, b)
+                val kept = if (dropOthers) list.take(1).also { _ -> list.drop(1).forEach { File(dir, it.file).delete(); File(dir, it.renderFile).delete() } } else list
+                val n = p.withVariants(kept)
+                writeMeta(n)
+                CrashLog.log("Variant ${i + 1} of ${p.id} is now the main one (${kept[0].kind} seed=${kept[0].seed}), kept ${kept.size} of ${list.size}")
+                withContext(Dispatchers.Main) {
+                    val k = projects.indexOfFirst { it.id == p.id }
+                    if (k >= 0) projects[k] = n
+                    if (project?.id == p.id) { project = n; variantIndex = 0 }
+                    renders++
+                    CreateWidget.refresh(app)
+                }
+            }.onFailure { CrashLog.error("keep variant", it); notice = tr("השמירה נכשלה: {0}", it.message) }
+        }
+    }
+
+    private fun swapFiles(dir: File, a: String, b: String) {
+        val fa = File(dir, a); val fb = File(dir, b); val tmp = File(dir, "swap.tmp")
+        tmp.delete()
+        if (fa.exists() && !fa.renameTo(tmp)) throw java.io.IOException("rename $a")
+        if (fb.exists() && !fb.renameTo(fa)) throw java.io.IOException("rename $b")
+        if (tmp.exists() && !tmp.renameTo(fb)) throw java.io.IOException("rename back $a")
+    }
+
+    /** start()'s memory and storage check, for one model of a batch: the detail to use and a note, or why it can't run. */
+    private class Checked(val quality: Quality, val note: String?, val error: String?)
+
+    private fun checkStart(g: Generator, requested: Quality): Checked {
+        if (!BuildConfig.LAB) return Checked(requested, null, null)
+        val spec = DeviceReader.spec(g) ?: return Checked(requested, null, null)
+        val prof = DeviceReader.profile(app, gc = true)
+        val i = prof.info
+        val check = prof.startCheck(spec, requested.resolution, i.availRamMb, i.heapUsedMb, i.freeStorageMb, DeviceReader.largestGraphMb(app, g))
+        CrashLog.log("Start check ${g.id}: ok=${check.ok} grid=${check.grid} ${check.notes.joinToString()} ${check.message ?: ""}")
+        if (!check.ok) return Checked(requested, null, check.message ?: tr("אי אפשר להתחיל עכשיו"))
+        if (g.family == Family.TRIPLANE && check.grid != requested.resolution)
+            return Checked(Quality.entries.firstOrNull { it.resolution == check.grid } ?: requested, check.message, null)
+        return Checked(requested, null, null)
+    }
+
+    /** Closes the previous model's sessions before a batch opens another model (SF3D after Turbo ran out of memory). */
+    private fun releaseModels(previous: Generator) {
+        closeOtherEngine()
+        if (previous == Generator.TRIPOSR) { engine?.close(); engine = null }
+        System.gc()
+        CrashLog.log("Batch: released ${previous.id} before the next model · ${CrashLog.memFull()}")
+    }
+
+    /**
+     * Runs [plan] one generation after another, each saved as one result of a single project ([target], or a
+     * new one made from the first result). Cancel stops the batch and keeps what is done; a failed run is
+     * logged and skipped. Returns why it did not start, or null.
+     */
+    private fun runBatch(plan: List<Variants.Run>, image: Bitmap, choice: Backend?, requested: Quality, removeBackground: Boolean,
+                         smooth: Boolean, target: Project?): String? {
+        if (plan.isEmpty() || runningJob?.isActive == true) return null
+        if (plan.size == 1 && target == null) return start(choice, requested, removeBackground, smooth, plan[0].generator)
+        checkStart(plan[0].generator, requested).error?.let { return it }
+        cancelRequested = false
+        val first = plan[0].generator
+        job = JobState(backend = if (first.npuOnly || BuildConfig.LAB) Backend.NPU else choice ?: Capabilities.best(app),
+            status = tr("מתחיל..."), plan = first.stages, model = first.label, batch = Batch(0, plan.size, Variants.progressLine(plan, 0)))
+        navigate(Screen.Processing)
+        ProcessingService.start(app)
+        val estimate = Variants.estimateSeconds(Engines.recentRuns(app), plan)
+        CrashLog.log("Batch start: ${plan.joinToString { "${it.generator.id}/seed=${it.seed}" }} target=${target?.id ?: "new"} " +
+            "estimate=%.0fs removeBg=${removeBackground} smooth=${smooth} image=${image.width}x${image.height} · ${CrashLog.memFull()}".format(estimate))
+        val points = if (image === input) tapPoints else emptyList()
+        runningJob = scope.launch {
+            val batchStart = System.nanoTime()
+            var proj: Project? = target?.let { t -> projects.firstOrNull { it.id == t.id } ?: t }
+            var list: List<Variant> = proj?.allVariants ?: emptyList()
+            var firstNew = -1
+            val failures = ArrayList<String>()
+            val done = ArrayList<String>()
+            var cancelled = false
+            var pv: Preview? = null
+            var segSeconds = 0.0
+            try {
+                for ((k, r) in plan.withIndex()) {
+                    if (cancelRequested) { cancelled = true; break }
+                    val g = r.generator
+                    if (k > 0 && plan[k - 1].generator != g) releaseModels(plan[k - 1].generator)
+                    job = job?.copy(stage = Stage.LOAD, stageProgress = 0f, plan = g.stages, model = g.label, note = null,
+                        status = tr("מתחיל..."), batch = Batch(k, plan.size, Variants.progressLine(plan, k), done.toList()))
+                    val checked = checkStart(g, requested)
+                    if (checked.error != null) { failures += "${g.label}: ${checked.error}"; continue }
+                    if (checked.note != null) job = job?.copy(note = checked.note)
+                    val runStart = System.nanoTime()
+                    var loadSeconds = 0.0
+                    try {
+                        fun stage(s: Stage, p: Float, status: String = s.label) {
+                            job = job?.copy(stage = s, stageProgress = p, status = if (status == s.label) job?.label(s) ?: status else status)
+                        }
+                        val eng = modelEngine(g)
+                        val ej = EngineJob(choice, checked.quality, smooth,
+                            stage = { s, p, status -> stage(s, p, status) },
+                            cancelled = { cancelRequested },
+                            onAttempt = { b -> prefs().edit().putString("active_backend", b.name).commit(); job = job?.copy(backend = b) },
+                            seed = r.seed)
+                        val loadStart = System.nanoTime()
+                        eng.load(ej)
+                        loadSeconds = (System.nanoTime() - loadStart) / 1e9
+                        stage(Stage.SEGMENT, 0f)
+                        // One prepared picture for every run, so repeat runs of a model on it can reuse its work.
+                        val prepared = pv ?: run {
+                            val segStart = System.nanoTime()
+                            val ready = preview?.takeIf { it.source === image && it.cut != null && (it.points.isNotEmpty() || it.removeBackground == removeBackground) }
+                            (ready ?: makePreview(image, removeBackground, points)).also {
+                                segSeconds = (System.nanoTime() - segStart) / 1e9
+                                framed = it.framed
+                                CrashLog.log("Batch frame ${if (ready != null) "from preview" else "computed"} in %.2fs".format(segSeconds))
+                            }
+                        }
+                        pv = prepared
+                        val raw = eng.generate(ej, prepared)
+                        val out = if (g == Generator.SF3D || g == Generator.SPAR3D) EngineResult(Upright.stand(raw.mesh), raw.timings, raw.backend, raw.quality) else raw
+                        val timings = LinkedHashMap<String, Double>()
+                        if (g.family == Family.TRIPLANE) timings[Stage.LOAD.name] = loadSeconds
+                        timings[Stage.SEGMENT.name] = if (k == 0) segSeconds else 0.0
+                        for ((s, t) in out.timings) timings[s.name] = t
+                        val seconds = (System.nanoTime() - runStart) / 1e9
+                        Engines.record(app, g, out.backend, timings, seconds, out.mesh.triangleCount, out.quality)
+                        // Saved at once, so a later failure or a cancel keeps it.
+                        val p0 = proj
+                        if (p0 == null) {
+                            val p = saveProject(out.mesh, prepared.framed, out.backend.short, out.quality, seconds, timings, source = image, kind = g.name)
+                            proj = p
+                            list = listOf(Variant(Variants.MAIN_FILE, g.name, r.seed, seconds, out.mesh.triangleCount, out.mesh.vertexCount,
+                                out.quality, out.backend.short, timings))
+                            firstNew = 0
+                        } else {
+                            if (!p0.dir(app).exists()) throw IllegalStateException(tr("הפרויקט נמחק"))
+                            val v = Variant(Variants.newFile(list), g.name, r.seed, seconds, out.mesh.triangleCount, out.mesh.vertexCount,
+                                out.quality, out.backend.short, timings)
+                            MeshTools.save(out.mesh, File(p0.dir(app), v.file))
+                            drawRender(p0, out.mesh, v.renderFile)
+                            list = list + v
+                            val n = p0.withVariants(list)
+                            writeMeta(n)
+                            proj = n
+                            if (firstNew < 0) firstNew = list.size - 1
+                            withContext(Dispatchers.Main) {
+                                val i = projects.indexOfFirst { it.id == n.id }
+                                if (i >= 0) projects[i] = n
+                                if (project?.id == n.id) project = n
+                            }
+                        }
+                        done += Variants.labels(list).last()
+                        CrashLog.log("Batch ${k + 1}/${plan.size} done: ${g.id} seed=${r.seed} in %.1fs, ${out.mesh.triangleCount} triangles · ${CrashLog.mem()}".format(seconds))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        cancelled = true
+                        break
+                    } catch (e: Throwable) {
+                        // Includes OutOfMemoryError: this run is lost, the others (done and still to come) are not.
+                        CrashLog.error("batch ${g.id}", e)
+                        failures += "${g.label}: ${(e.message ?: e.javaClass.simpleName).take(160)}"
+                        runCatching {
+                            Engines.record(app, g, job?.backend, mapOf(Stage.LOAD.name to loadSeconds), (System.nanoTime() - runStart) / 1e9, 0, "",
+                                error = e.message ?: e.javaClass.simpleName)
+                        }
+                        if (e is OutOfMemoryError) { engine?.close(); engine = null; closeOtherEngine(); System.gc() }
+                    } finally {
+                        prefs().edit().remove("active_backend").commit()
+                    }
+                }
+                val p = proj
+                CrashLog.log("Batch end in %.1fs: ${done.size} of ${plan.size} made, ${failures.size} failed, cancelled=${cancelled}".format((System.nanoTime() - batchStart) / 1e9))
+                if (p == null || firstNew < 0) {
+                    if (cancelled) {
+                        job = null
+                        withContext(Dispatchers.Main) { if (screen == Screen.Processing) back() }
+                    } else job = job?.copy(error = failures.joinToString("\n").ifEmpty { tr("היצירה נכשלה") }.take(600))
+                } else {
+                    val shown = if (target == null) 0 else firstNew
+                    val m = MeshTools.load(File(p.dir(app), list[shown].file))
+                    withContext(Dispatchers.Main) {
+                        originalMesh = m; mesh = m; project = p; variantIndex = shown
+                        if (target == null) { input = null; preview = null } // the next "create" starts from a fresh image
+                        if (failures.isNotEmpty()) notice = tr("{0} מתוך {1} לא נוצרו: {2}", failures.size, plan.size, failures.joinToString("; "))
+                        job = job?.copy(done = true, stageProgress = 1f, status = tr("המודלים מוכנים!"),
+                            batch = Batch(plan.size - 1, plan.size, Variants.progressLine(plan, plan.size - 1), done.toList()))
+                        if (screen == Screen.Processing) showResult()
+                    }
+                }
+            } catch (e: Throwable) {
+                CrashLog.error("batch", e)
+                job = job?.copy(error = (e.message ?: e.javaClass.simpleName).take(300))
+            } finally {
+                prefs().edit().remove("active_backend").commit()
+                ProcessingService.finished(app)
+            }
+        }
+        return null
     }
 }

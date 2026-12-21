@@ -599,6 +599,8 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         checkField: Boolean = false,
         progress: (Stage, Float) -> Unit,
         cancelled: () -> Boolean,
+        /** SPAR3D's point-cloud seed (another seed gives another version of the object). */
+        seed: Long = 0L,
     ): Output {
         val timings = LinkedHashMap<Stage, Double>()
         fun <T> timed(stage: Stage, block: () -> T): T {
@@ -613,7 +615,7 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         }
 
         // SPAR3D: the point cloud of the whole object first (DENOISE), then the chain reads it.
-        val cloud = cfg.pointDiffusion?.let { timed(Stage.DENOISE) { pointCloud(image, 0L, { f -> progress(Stage.DENOISE, f) }, cancelled) } }
+        val cloud = cfg.pointDiffusion?.let { timed(Stage.DENOISE) { pointCloud(image, seed, { f -> progress(Stage.DENOISE, f) }, cancelled) } }
         val sceneCodes = timed(Stage.ENCODE) { encode(image, cloud) }
         // One tensor for every decoder call of this run (FIELD can take a few dozen calls).
         return codesTensor(sceneCodes).use { codes ->

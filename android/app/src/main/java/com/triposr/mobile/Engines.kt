@@ -23,6 +23,8 @@ class EngineJob(
     val cancelled: () -> Boolean,
     /** Called before a processor is tried, so a native crash can be traced to it. */
     val onAttempt: (Backend) -> Unit,
+    /** The seed for models that start from noise (several versions of one photo, Variants.kt); null = the model's usual one. */
+    val seed: Long? = null,
 )
 
 /** What a model made, and where it actually ran. */
@@ -106,11 +108,11 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
             for (ch in 0 until 3) for (i in 0 until plane) chw[ch * plane + i] = (chw[ch * plane + i] - mean[ch]) / std[ch]
         }
         val out = eng.reconstruct(chw, job.quality.resolution, job.smooth, textureSize,
-            smoothIterations, density, checkField = cfg.sampler != null && Settings.checkField(ctx),
+            smoothIterations, density, checkField = cfg.sampler != null && Settings.checkField(ctx), seed = job.seed ?: 0L,
             progress = { s, p -> job.stage(s, p, s.label) },
             cancelled = job.cancelled)
         return EngineResult(out.mesh, out.timings, eng.encoderBackend,
-            job.quality.label + (out.fieldCheck?.let { " · ${it}" } ?: ""))
+            job.quality.label + (out.fieldCheck?.let { " · ${it}" } ?: "") + (job.seed?.takeIf { it != 0L }?.let { tr(" · וריאציה {0}", it) } ?: ""))
     }
 
     override fun close() {
@@ -140,7 +142,7 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
                 else -> sg.config.defaultSteps
             }
             if (turbo) sg.guidance = Settings.turboGuidance(ctx)
-            val seed = if (!tripoSG && Settings.randomSeed(ctx)) java.util.Random().nextInt(1_000_000).toLong() else 0L
+            val seed = job.seed ?: if (!tripoSG && Settings.randomSeed(ctx)) java.util.Random().nextInt(1_000_000).toLong() else 0L
             CrashLog.log("${model.label}: steps ${steps}, guidance ${sg.guidance}, seed ${seed}")
             val smart = tripoSG && Settings.sgGuidanceInterval(ctx)
             val out = sg.generate(cut, steps, seed = seed, smoothIterations = if (job.smooth) Settings.smoothStrength(ctx) else 0,
