@@ -76,6 +76,16 @@ class PrintWizardTest {
         assertTrue(r.watertight)
     }
 
+    @Test fun weldJoinsCopiesOfAPointOnly() {
+        // Two triangles sharing an edge through copied vertices, and a third apart.
+        val p = floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f,   1f, 0f, 0f, 0f, 1f, 0f, 1f, 1f, 0f,   5f, 5f, 5f, 6f, 5f, 5f, 5f, 6f, 5f)
+        val w = PrintFix.weld(p, IntArray(9) { it })
+        assertEquals(w[1], w[3]); assertEquals(w[2], w[4])
+        assertEquals("7 distinct points", 7, w.toSet().size)
+        val m = Mesh(p, FloatArray(p.size), FloatArray(p.size), IntArray(9) { it })
+        assertEquals(2, PrintFix.components(m).second)
+    }
+
     @Test fun deletingAPartRemovesOnlyIt() {
         val m = shape { x, y, z -> minOf(len(x + 0.35f, y, z) - 0.45f, len(x - 0.6f, y, z) - 0.2f) }
         val before = m.triangleCount

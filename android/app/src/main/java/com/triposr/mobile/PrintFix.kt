@@ -81,7 +81,7 @@ object PrintFix {
      * largest. Returns the numbers and how many pieces there are.
      */
     fun components(m: Mesh): Pair<IntArray, Int> {
-        val tri = Printability.weld(m.positions, m.indices)
+        val tri = weld(m.positions, m.indices)
         val nv = (tri.maxOrNull() ?: -1) + 1
         val parent = IntArray(nv) { it }
         fun find(x: Int): Int { var r = x; while (parent[r] != r) { parent[r] = parent[parent[r]]; r = parent[r] }; return r }
@@ -311,6 +311,29 @@ object PrintFix {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Triangles of [tris] with vertices at the same position (to 1/2^20 of the size) made one, as
+     * [Printability.weld] does, but with two long arrays instead of a hash map of boxed keys: dense
+     * meshes (800k triangles) stay far from the heap limit.
+     */
+    fun weld(p: FloatArray, tris: IntArray): IntArray {
+        val nv = p.size / 3
+        if (nv == 0) return tris.copyOf()
+        val (lo, hi) = bounds(p)
+        val size = (0..2).maxOf { hi[it] - lo[it] }.coerceAtLeast(1e-12f)
+        val q = ((1 shl 20) - 1) / size
+        val keys = LongArray(nv) { v ->
+            var k = 0L
+            for (c in 0..2) k = (k shl 21) or ((p[v * 3 + c] - lo[c]) * q).toLong().coerceIn(0L, (1L shl 21) - 1)
+            k
+        }
+        val sorted = keys.copyOf(); sorted.sort()
+        var u = 0
+        for (i in sorted.indices) if (i == 0 || sorted[i] != sorted[i - 1]) sorted[u++] = sorted[i]
+        val map = IntArray(nv) { java.util.Arrays.binarySearch(sorted, 0, u, keys[it]) }
+        return IntArray(tris.size) { map[tris[it]] }
+    }
 
     fun bounds(p: FloatArray): Pair<FloatArray, FloatArray> {
         val lo = FloatArray(3) { Float.MAX_VALUE }; val hi = FloatArray(3) { -Float.MAX_VALUE }
