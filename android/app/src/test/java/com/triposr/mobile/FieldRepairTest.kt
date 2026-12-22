@@ -108,6 +108,27 @@ class FieldRepairTest {
         assertTrue(Printability.prepare(SurfaceNets.extract(f, g, 1f)).report.watertight)
     }
 
+    @Test fun fullSizeGridIsRepairedQuickly() {
+        // The engines' grid: 257³. A shell with a bubble and a thin fin, at 1.2 mm on a 60 mm print.
+        val n = 257
+        val f = FloatArray(n * n * n)
+        val h = n / 2f
+        for (i in 0 until n) for (j in 0 until n) for (k in 0 until n) {
+            val edge = i == 0 || j == 0 || k == 0 || i == n - 1 || j == n - 1 || k == n - 1
+            val r = len(i - h, j - h, k - h)
+            val shell = maxOf(r - 90f, 60f - r)
+            val fin = maxOf(kotlin.math.abs(i - h) - 0.5f, maxOf(kotlin.math.abs(j - h) - 110f, kotlin.math.abs(k - h) - 30f))
+            f[(i * n + j) * n + k] = if (edge) -1f else -minOf(shell, fin)
+        }
+        val t0 = System.nanoTime()
+        val r = FieldRepair.repair(f, n, wallMm = 1.2f, heightMm = 60f, upAxis = 1)
+        val s = (System.nanoTime() - t0) / 1e9
+        println("FieldRepair 257³ on this machine: %.2fs, $r".format(s))
+        assertEquals(1, r.cavities)
+        assertTrue("fin thickened: $r", r.thinCells > 0 && r.addedCells > 0)
+        assertTrue("under 20 s on a PC: $s", s < 20.0)
+    }
+
     @Test fun distanceTransformIsExact() {
         // One source cell in the middle of an 11³ box: squared distances, capped at 255.
         val n = 11
