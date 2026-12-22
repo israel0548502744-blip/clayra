@@ -18,6 +18,14 @@ class Mesh(
     /** Real size (longest side, mm) for parts designed to measure, e.g. a keychain; null = scale to the default. */
     var sizeMm: Float? = null
 
+    /**
+     * Filament colours (sRGB 0..1, three per filament) when the colours were reduced for
+     * multi-colour printing ([Filaments.applied]); the vertex colours are then exactly these.
+     * [filamentBase] is the mesh they were reduced from (same vertices), whose print check is reused.
+     */
+    var filaments: FloatArray? = null
+    var filamentBase: Mesh? = null
+
     /** Top-view height grid of 2D-designed parts (templates, QR), for SVG cutter export; null otherwise. */
     var plan: Plan? = null
 
