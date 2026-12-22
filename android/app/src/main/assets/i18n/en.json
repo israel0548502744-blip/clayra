@@ -930,5 +930,20 @@
 "הרקע עמוס, אז בחרתי את האובייקט במרכז. נכון?": "The background is busy, so I picked the object in the centre. Right?",
 "כן, צור": "Yes, create",
 "גע באובייקט אחר": "Tap another object",
-"טיפ: עם התוסף \"בחירת אובייקט בנגיעה\" אבחר את האובייקט לבד. להורדה: עוד › מודלים ומעבדים": "Tip: with the \"Tap to select an object\" add-on I'll pick the object myself. Download it in More › Models and processors"
+"טיפ: עם התוסף \"בחירת אובייקט בנגיעה\" אבחר את האובייקט לבד. להורדה: עוד › מודלים ומעבדים": "Tip: with the \"Tap to select an object\" add-on I'll pick the object myself. Download it in More › Models and processors",
+"לא היה מספיק זיכרון כי מודל קודם עדיין טעון. שחררתי אותו, אפשר לנסות שוב.": "There wasn't enough memory because a previous model was still loaded. I freed it, you can try again.",
+"שבב הבינה המלאכותית (NPU) לא הצליח לטעון את המודל. שחררתי את מה שהיה טעון, אפשר לנסות שוב. אם זה חוזר, סגור את האפליקציה ופתח אותה מחדש.": "The AI chip (NPU) couldn't load the model. I freed what was loaded, you can try again. If it happens again, close the app and open it again.",
+"חלק מקבצי המודל חסרים או שההורדה לא הושלמה. צריך להוריד אותם שוב.": "Some of the model's files are missing or the download didn't finish. They need to be downloaded again.",
+"למסך ההורדות": "Go to downloads",
+"אין מספיק מקום פנוי בטלפון. פנה מקום (תמונות, סרטונים או מודלים שלא צריך) ונסה שוב.": "There isn't enough free space on the phone. Free some space (photos, videos or models you don't need) and try again.",
+"אי אפשר להתחיל עכשיו. סגור אפליקציות אחרות ונסה שוב.": "Can't start right now. Close other apps and try again.",
+"לא נמצאה צורה בתמונה. נסה תמונה אחרת.": "No shape was found in the picture. Try another picture.",
+"בחר תמונה אחרת": "Choose another picture",
+"היצירה בוטלה.": "The creation was cancelled.",
+"התחל שוב": "Start again",
+"משהו השתבש ביצירת המודל. אפשר לנסות שוב, ואם זה חוזר, שלח לנו דוח.": "Something went wrong while making the model. You can try again, and if it happens again, send us a report.",
+"שלח דוח": "Send report",
+"התוצאה יצאה דלה. לנסות עם זרע אחר?": "The result came out thin. Try with another seed?",
+"{0} משולשים בלבד. זרע אחר נותן צורה אחרת מאותה תמונה, רק בריצה הזאת.": "Only {0} triangles. Another seed gives another shape from the same picture, for this run only.",
+"נסה עם זרע אחר": "Try another seed"
 }

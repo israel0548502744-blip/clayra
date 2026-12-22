@@ -46,6 +46,8 @@ data class JobState(
     val stageProgress: Float = 0f,
     val status: String = "",
     val error: String? = null,
+    /** The failure's exception classes and causes (Failures.techOf), for the plain-words reason; or Failures.START_CHECK. */
+    val errorTech: String? = null,
     val done: Boolean = false,
     val startedAt: Long = System.currentTimeMillis(),
     val backend: Backend = Backend.GPU,
@@ -389,10 +391,12 @@ object AppState {
      * Starts a generation with [model], or the model chosen in Settings when null. Returns why it
      * did not start (the lab app's memory and storage check), or null.
      */
-    fun start(choice: Backend?, requested: Quality, removeBackground: Boolean, smooth: Boolean, model: Generator? = null): String? {
+    fun start(choice: Backend?, requested: Quality, removeBackground: Boolean, smooth: Boolean, model: Generator? = null,
+              newSeed: Boolean = false): String? {
         val image = input ?: return null
         if (runningJob?.isActive == true) return null
         val generator = model ?: Settings.generator(app)
+        lastStart = LastStart(choice, requested, removeBackground, smooth, generator, newSeed)
         // The lab app checks RAM, Java heap and storage first (DeviceProfile.startCheck): it refuses instead of
         // being killed halfway, and lowers the detail level only when the finer grid can't fit the heap.
         var quality = requested
@@ -429,7 +433,7 @@ object AppState {
                     job = job?.copy(stage = s, stageProgress = p, status = if (status == s.label) job?.label(s) ?: status else status)
                 }
                 val eng = modelEngine(generator)
-                val ej = EngineJob(choice, quality, smooth,
+                val ej = EngineJob(choice, quality, smooth, newSeed = newSeed,
                     stage = { s, p, status -> stage(s, p, status) },
                     cancelled = { cancelRequested },
                     onAttempt = { b ->
@@ -469,7 +473,7 @@ object AppState {
             } catch (e: Throwable) {
                 // Includes OutOfMemoryError: report it instead of crashing the app.
                 CrashLog.error("reconstruction", e)
-                job = job?.copy(error = (e.message ?: e.javaClass.simpleName).take(300))
+                job = job?.copy(error = (e.message ?: e.javaClass.simpleName).take(300), errorTech = Failures.techOf(e).take(600))
                 runCatching {
                     Engines.record(app, generator, job?.backend, mapOf(Stage.LOAD.name to loadSeconds, Stage.SEGMENT.name to segSeconds),
                         (System.nanoTime() - jobStart) / 1e9, 0, "", error = e.message ?: e.javaClass.simpleName)
@@ -497,6 +501,7 @@ object AppState {
             input = null // the next "create" starts from a fresh image
             preview = null
             job = job?.copy(done = true, stageProgress = 1f, status = tr("המודל מוכן!"))
+            freshId = p.id; spinFor = p.id
             if (screen == Screen.Processing) showResult()
         }
     }
@@ -531,6 +536,77 @@ object AppState {
         navigateRoot(Screen.Projects)
         navigate(Screen.Result)
         if (job?.done == true) job = null
+    }
+
+    /**
+     * The processing screen found no job. It leaves only while it is still the screen on show: during
+     * the screen change its old copy stays composed for a moment (AnimatedContent fading it out), and
+     * [showResult] clearing the job made it go back from the fresh Result to Projects (build 146).
+     */
+    fun processingWithoutJob() {
+        if (screen == Screen.Processing) back()
+    }
+
+    /** "Back" under a failed job. */
+    fun leaveFailed() {
+        job = null
+        if (screen == Screen.Processing) back()
+    }
+
+    // ---- trying again (Failures, and the "thin result" card)
+    private class LastStart(val choice: Backend?, val quality: Quality, val removeBackground: Boolean, val smooth: Boolean,
+                            val model: Generator, val newSeed: Boolean)
+    private var lastStart: LastStart? = null
+
+    /** The project made by the last generation in this session (the result screen's hints are for it only). */
+    var freshId by mutableStateOf<String?>(null)
+    /** The project whose result screen turns the model once when it opens; taken by [takeSpin]. */
+    private var spinFor: String? = null
+
+    /** True once for a freshly made model: its viewer turns around once. */
+    fun takeSpin(projectId: String): Boolean = (spinFor == projectId).also { if (it) spinFor = null }
+
+    /**
+     * Runs the failed job again with the same picture and settings; [freeFirst] closes every model
+     * session first (memory or NPU failures). A start-check refusal shows as the job's error.
+     */
+    fun retry(freeFirst: Boolean) {
+        val a = lastStart ?: return
+        if (isRunning) return
+        if (input == null) { leaveFailed(); return }
+        if (freeFirst) {
+            CrashLog.log("Retry: closing model sessions first · ${CrashLog.mem()}")
+            resetEngine()
+            System.gc()
+        }
+        CrashLog.log("Retry ${a.model.id} (same picture and settings)")
+        start(a.choice, a.quality, a.removeBackground, a.smooth, a.model, a.newSeed)?.let { refused ->
+            job = JobState(error = refused, errorTech = Failures.START_CHECK, plan = a.model.stages, model = a.model.label,
+                backend = job?.backend ?: Backend.NPU)
+        }
+    }
+
+    /**
+     * The "thin result" card: makes [p] again from its saved picture with another random seed, for
+     * this run only (the random-seed setting stays as it is). [refused] gets why it did not start.
+     */
+    fun rerunWithNewSeed(p: Project, refused: (String) -> Unit) {
+        if (isRunning) { navigate(Screen.Processing); return }
+        val g = Generator.ofKind(p.kind) ?: return
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) { p.source(app) }
+            withContext(Dispatchers.Main) {
+                if (bmp == null) { refused(tr("התמונה המקורית של המודל הזה לא נשמרה")); return@withContext }
+                if (job?.done == true) job = null
+                previewJob?.cancel(); previewBusy = false
+                input = bmp; framed = null; preview = null; tapPoints = emptyList(); sourceInfo = SourceInfo()
+                val a = lastStart?.takeIf { it.model == g }
+                CrashLog.log("Again with another seed: ${g.id} from project ${p.id} (${p.triangles} triangles)")
+                start(a?.choice ?: Settings.backendChoice(app), a?.quality ?: Settings.quality(app),
+                    a?.removeBackground ?: Settings.removeBackground(app), a?.smooth ?: Settings.smooth(app), g, newSeed = true)
+                    ?.let(refused)
+            }
+        }
     }
 
     /** Closes the model sessions, e.g. before the model files are deleted. */
@@ -623,6 +699,7 @@ object AppState {
     /** Shows a freshly made model (from [start] or [Creations]) with back leading to the gallery. */
     fun showNew(m: Mesh, p: Project) {
         originalMesh = m; mesh = m; project = p
+        if (!editOnOpen) spinFor = p.id
         navigateRoot(Screen.Projects)
         navigate(Screen.Result)
     }

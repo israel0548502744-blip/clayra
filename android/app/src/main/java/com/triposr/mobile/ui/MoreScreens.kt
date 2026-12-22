@@ -206,6 +206,7 @@ fun ResultScreen() {
             if (showThin) thinPreview = withContext(Dispatchers.Default) { Printability.thicknessPreview(pm) }
         }.onFailure { CrashLog.error("print check", it) }
     }
+    FreshResultTurn(view, project)
     LaunchedEffect(view, mesh) {
         val v = view ?: return@LaunchedEffect
         if (!AppState.editOnOpen) return@LaunchedEffect
@@ -397,6 +398,7 @@ fun ResultScreen() {
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             when (tab) {
                 0 -> {
+                    WeakResultCard(project)
                     // How the model is shown: six equal switches in one panel, nothing cut off.
                     Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(22.dp)).padding(vertical = 12.dp, horizontal = 6.dp)) {
                         ViewToggle(Icons.Rounded.Palette, tr("צבע"), colors, Modifier.weight(1f)) { colors = !colors }
