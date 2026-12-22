@@ -91,10 +91,19 @@ object MeshTools {
     }
 
     /**
-     * Vertex-clustering simplification: snaps vertices to a grid and merges each cell.
-     * [reduction] 0..0.95 is the fraction of vertices to remove (approximately).
+     * Simplification by [reduction] 0..0.95, the fraction of triangles to remove: QEM in native code
+     * (MeshSimplify), vertex clustering when the native library is missing.
      */
     fun simplify(mesh: Mesh, reduction: Float): Mesh {
+        if (reduction <= 0.01f || mesh.vertexCount < 100) return mesh
+        return MeshSimplify.toTriangles(mesh, (mesh.triangleCount * (1f - reduction.coerceAtMost(0.95f))).toInt())
+    }
+
+    /**
+     * Vertex-clustering simplification (the fallback): snaps vertices to a grid and merges each cell.
+     * [reduction] 0..0.95 is the fraction of vertices to remove (approximately).
+     */
+    fun cluster(mesh: Mesh, reduction: Float): Mesh {
         if (reduction <= 0.01f || mesh.vertexCount < 100) return mesh
         val p = mesh.positions
         val min = FloatArray(3) { Float.MAX_VALUE }

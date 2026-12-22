@@ -330,7 +330,10 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         val stems = cfg.pointDiffusion?.let { p -> listOf(p.imagePart) + p.denoiser.map { it.file } }.orEmpty() + cfg.encoderParts.map { it.file }
         val files = stems.map { it.removeSuffix(".onnx") }.flatMap { listOf("${it}_${chip}_ctx.onnx", "${it}_${chip}_ctx_qnn.bin") }
             .map { ModelStore.file(context, it) } + cfg.constants.map { ModelStore.file(context, it.file) }
-        val extra = cfg.pointDiffusion?.let { "point diffusion seed ${seed}, ${it.timesteps.size} steps, guidance ${it.guidance}" } ?: ""
+        val extra = cfg.pointDiffusion?.let {
+            "point diffusion seed ${seed}, ${it.timesteps.size} steps, guidance ${it.guidance}" +
+                (if (PointSampler.fast(context)) ", dpm++2m ${PointSampler.FAST_STEPS}" else "")
+        } ?: ""
         return EncoderCacheKey.of("triplane:${cfg.modelId}", files.map(EncoderCacheKey::fingerprint), image,
             longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong()), extra)
     }
@@ -495,35 +498,34 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
                     val half = p.width / 2
                     val freqs = DoubleArray(half) { j -> kotlin.math.exp(-ln(10000.0) * j / half) }
                     val steps = p.timesteps.size
-                    for ((done, i) in (steps - 1 downTo 0).withIndex()) {
-                        if (cancelled()) throw CancellationException()
+                    val fast = PointSampler.fast(context)
+                    val calls = if (fast) minOf(PointSampler.FAST_STEPS, steps) else steps
+                    var first = true
+                    val eps = PointSampler.Eps { xs, i ->
                         val ts = System.nanoTime()
                         val t = p.timesteps[i].toDouble()
                         val tFreq = FloatArray(p.width)
                         for (j in 0 until half) { tFreq[j] = kotlin.math.cos(t * freqs[j]).toFloat(); tFreq[half + j] = kotlin.math.sin(t * freqs[j]).toFloat() }
                         // x / std(x), unbiased, over all values.
-                        val mean = x.average()
-                        val sd = kotlin.math.sqrt(x.sumOf { (it - mean) * (it - mean) } / (n - 1))
-                        val xNorm = FloatArray(n) { (x[it] / sd).toFloat() }
+                        val mean = xs.average()
+                        val sd = kotlin.math.sqrt(xs.sumOf { (it - mean) * (it - mean) } / (n - 1))
+                        val xNorm = FloatArray(n) { (xs[it] / sd).toFloat() }
                         val ec = denoise(sessions, p, xNorm, tFreq, condT)
-                        val eps = if (p.guidance != 0.0 && p.guidance != 1.0) {
+                        // Guidance on every step: the picture's run and the empty one, mixed.
+                        val e = if (p.guidance != 0.0 && p.guidance != 1.0) {
                             val eu = denoise(sessions, p, xNorm, tFreq, uncondT)
                             DoubleArray(n) { eu[it] + p.guidance * (ec[it] - eu[it]) }
                         } else DoubleArray(n) { ec[it].toDouble() }
-                        val a = p.alphas[i]; val ap = p.alphasPrev[i]
-                        val ra = kotlin.math.sqrt(1 / a); val rm = kotlin.math.sqrt(1 / a - 1)
-                        x0 = DoubleArray(n) { k ->
-                            val v = (ra * x[k] - rm * eps[k]).coerceIn(-p.clipAll, p.clipAll)
-                            // Channels 3..5 (colour) have a tighter limit.
-                            if (k / p.points >= 3) v.coerceIn(-p.clipRgb, p.clipRgb) else v
-                        }
-                        for (k in 0 until n) {
-                            val e = (ra * x[k] - x0[k]) / rm
-                            x[k] = x0[k] * kotlin.math.sqrt(ap) + kotlin.math.sqrt(1 - ap) * e
-                        }
-                        if (done == 0) CrashLog.log("Point diffusion: first step in %.2fs".format((System.nanoTime() - ts) / 1e9))
-                        progress((done + 1f) / steps)
+                        if (first) CrashLog.log("Point diffusion: first step in %.2fs".format((System.nanoTime() - ts) / 1e9))
+                        first = false
+                        e
                     }
+                    // Channels 3..5 (colour) have a tighter limit.
+                    val clip = { k: Int, v: Double -> v.coerceIn(-p.clipAll, p.clipAll).let { c -> if (k / p.points >= 3) c.coerceIn(-p.clipRgb, p.clipRgb) else c } }
+                    val onStep = { done: Int -> progress(done.toFloat() / calls) }
+                    CrashLog.log("Point diffusion: sampler ${if (fast) "DPM-Solver++ 2M, ${calls} of ${steps} steps" else "DDIM, ${steps} steps"}")
+                    x0 = if (fast) PointSampler.dpmSolver2m(x, p.alphas, p.alphasPrev, calls, clip, eps, onStep, cancelled)
+                        else PointSampler.ddim(x, p.alphas, p.alphasPrev, clip, eps, onStep, cancelled)
                 }
             }
             ok = true

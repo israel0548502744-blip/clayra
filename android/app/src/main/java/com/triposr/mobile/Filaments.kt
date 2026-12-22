@@ -102,6 +102,32 @@ object Filaments {
         }
     }
 
+    /**
+     * [mesh] painted with a palette found before (on the full model): each vertex takes the nearest
+     * filament in Lab, then triangles and islands as in [reduce]. For the lighter export copy, whose
+     * colours are the original ones averaged by the simplifier.
+     */
+    fun snapped(mesh: Mesh, palette: FloatArray, minIsland: Float = MIN_ISLAND): Mesh {
+        val k = palette.size / 3
+        require(k >= 1)
+        val cen = FloatArray(k * 3)
+        for (i in 0 until k) toLab(palette[i * 3], palette[i * 3 + 1], palette[i * 3 + 2], cen, i * 3)
+        val n = mesh.vertexCount
+        val lab = FloatArray(3)
+        val c = mesh.colors
+        val vl = IntArray(n) { v ->
+            if (c.size >= n * 3) toLab(c[v * 3], c[v * 3 + 1], c[v * 3 + 2], lab, 0) else toLab(0.8f, 0.8f, 0.8f, lab, 0)
+            nearest(lab, 0, cen, k)
+        }
+        val idx = mesh.indices
+        val fl = IntArray(mesh.triangleCount) { t ->
+            val a = vl[idx[t * 3]]; val b = vl[idx[t * 3 + 1]]; val cc = vl[idx[t * 3 + 2]]
+            if (b == cc) b else a
+        }
+        val merged = if (k > 1) mergeIslands(mesh, fl, k, minIsland) else 0
+        return applied(mesh, Reduced(palette, fl, vertexLabels(n, idx, fl, k), merged))
+    }
+
     /** The label most of each vertex's triangles have. */
     private fun vertexLabels(n: Int, idx: IntArray, fl: IntArray, k: Int): IntArray {
         val votes = IntArray(n * k)
