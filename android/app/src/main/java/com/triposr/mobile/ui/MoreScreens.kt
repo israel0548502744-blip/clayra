@@ -214,7 +214,17 @@ fun ResultScreen() {
         v.setMesh(mesh)
         v.startEdit()?.let { clean = it; tool = MeshView.Tool.PULL }
     }
-    val formats = ExportFormat.available(mesh)
+    // Export with fewer triangles: a simplified copy for the file only (the project's model stays).
+    var exportTarget by remember(mesh) { mutableStateOf<Int?>(null) }
+    var exportCopy by remember(mesh) { mutableStateOf<Mesh?>(null) }
+    LaunchedEffect(mesh, exportTarget) {
+        exportCopy = null
+        val t = exportTarget ?: return@LaunchedEffect
+        exportCopy = withContext(Dispatchers.Default) { com.triposr.mobile.MeshSimplify.toTriangles(mesh, t) }
+    }
+    val exportMesh: Mesh? = if (exportTarget == null) mesh else exportCopy
+    // A simplified copy has no baked texture, so no OBJ+PNG.
+    val formats = ExportFormat.available(mesh).filter { exportTarget == null || it != ExportFormat.OBJ_ZIP }
     if (format !in formats) format = ExportFormat.GLB
 
     /** Runs [write] off the main thread and records how long the export took. */
@@ -222,16 +232,18 @@ fun ResultScreen() {
         val t0 = System.nanoTime()
         val r = withContext(Dispatchers.IO) { write() }
         val s = (System.nanoTime() - t0) / 1e9
-        CrashLog.log("Export ${fmt.name} in %.2fs (${mesh.triangleCount} triangles, texture ${mesh.texture?.size ?: 0}px)".format(s))
+        val m = exportMesh ?: mesh
+        CrashLog.log("Export ${fmt.name} in %.2fs (${m.triangleCount} triangles, texture ${m.texture?.size ?: 0}px)".format(s))
         exportTime = tr("ייצוא {0}: %.1f ש׳", fmt.label).format(s)
         return r
     }
 
     fun export(fmt: ExportFormat = format, action: (android.net.Uri) -> Unit) {
+        val src = exportMesh ?: return Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
         busy = true
         scope.launch {
             try {
-                val uri = timedExport(fmt) { Actions.exportToCache(ctx, mesh, fmt, project.name) }
+                val uri = timedExport(fmt) { Actions.exportToCache(ctx, src, fmt, project.name) }
                 action(uri)
             } catch (e: Throwable) {
                 CrashLog.error("export", e); Actions.toast(ctx, tr("הייצוא נכשל: {0}", e.message))
@@ -518,6 +530,20 @@ fun ResultScreen() {
                         AppState.mesh = AppState.originalMesh; edited = false; smoothIt = 0f; reduce = 0f; cleaned = null
                     }
                 }
+                // Even triangles for the touch-up brushes (QEM with regularizing, meshoptimizer).
+                SoftButton(tr("רשת אחידה לעריכה"), Modifier.fillMaxWidth(), Icons.Rounded.GridOn, enabled = !busy) {
+                    busy = true
+                    scope.launch {
+                        val base = mesh
+                        val m = withContext(Dispatchers.Default) {
+                            com.triposr.mobile.MeshSimplify.toTriangles(base, com.triposr.mobile.MeshBudget.evenTarget(base.triangleCount),
+                                com.triposr.mobile.MeshSimplify.Mode.EVEN)
+                        }
+                        busy = false
+                        AppState.mesh = m; cleaned = m; edited = true
+                        Actions.toast(ctx, tr("הרשת אחידה עכשיו: {0} משולשים. לחץ \"שמור שינויים בפרויקט\" כדי לשמור.", triangleText(m.triangleCount)))
+                    }
+                }
                 if (edited) SoftButton(tr("שמור שינויים בפרויקט"), Modifier.fillMaxWidth(), color = C.Green) {
                     scope.launch(Dispatchers.IO) { AppState.saveEdits(mesh) }
                     edited = false; smoothIt = 0f; reduce = 0f; cleaned = null
@@ -573,16 +599,18 @@ fun ResultScreen() {
                     ExportFormat.WRL -> tr("הדפסה בצבע מלא (שירותי הדפסה, מדפסות צבע): מתוקן, במילימטרים, עם הצבעים")
                     ExportFormat.PLY -> tr("סריקות ו-MeshLab, צבע לכל קודקוד (בלי הטקסטורה)")
                 }, color = C.Sub, fontSize = 12.sp)
+                TriangleCountChoice(mesh, format, exportTarget, exportCopy) { exportTarget = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GradientButton(tr("שתף מודל"), Modifier.weight(1f), Icons.Rounded.Share, enabled = !busy) {
                         if (format == ExportFormat.STL || format == ExportFormat.THREE_MF) AppState.printFormat = format.name
                         export { Actions.share(ctx, it, format) }
                     }
                     SoftButton(tr("שמור"), Modifier.weight(0.8f), Icons.Rounded.Download, enabled = !busy) {
+                        val src = exportMesh ?: return@SoftButton Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
                         busy = true
                         scope.launch {
                             try {
-                                val path = timedExport(format) { Actions.saveToDownloads(ctx, mesh, format, project.name) }
+                                val path = timedExport(format) { Actions.saveToDownloads(ctx, src, format, project.name) }
                                 Actions.toast(ctx, tr("נשמר: {0}", path))
                             } catch (e: Throwable) {
                                 CrashLog.error("save", e); Actions.toast(ctx, tr("השמירה נכשלה: {0}", e.message))

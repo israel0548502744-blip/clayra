@@ -434,10 +434,12 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         var projection: MeshColor.Projection? = null
         mesh = timed(Stage.COLOR) {
             var m = if (smoothIterations > 0) MeshTools.smooth(mesh, smoothIterations) else mesh
-            // Above ~600k triangles the viewer and the print check run out of Java heap.
-            if (m.triangleCount > maxTriangles) {
-                CrashLog.log("${tag}: ${m.triangleCount} triangles, simplified to the limit ${maxTriangles}")
-                m = MeshTools.simplify(m, 1f - maxTriangles.toFloat() / m.triangleCount)
+            // Above ~600k triangles the viewer and the print check run out of Java heap; with the
+            // native (QEM) simplifier a fixed display budget keeps the look and makes the rest faster.
+            val limit = MeshBudget.engineTarget(maxTriangles, NativeMesh.available)
+            if (m.triangleCount > limit) {
+                CrashLog.log("${tag}: ${m.triangleCount} triangles, simplified to ${limit} (device limit ${maxTriangles})")
+                m = MeshSimplify.toTriangles(m, limit)
             }
             m.colors = runCatching { MeshColor.project(m, cut).also { projection = it }.let { MeshColor.paint(m, it) } }
                 .onFailure { CrashLog.error("${tag} colors", it) }

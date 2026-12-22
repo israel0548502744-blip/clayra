@@ -11,6 +11,9 @@ val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 android {
     namespace = "com.triposr.mobile"
     compileSdk = 35
+    // Native code (src/main/cpp: meshoptimizer + JNI). The NDK preinstalled on GitHub's ubuntu-24.04
+    // runner (its default), so CI doesn't download one.
+    ndkVersion = "27.3.13750724"
 
     defaultConfig {
         applicationId = "com.triposr.mobile"
@@ -78,6 +81,14 @@ android {
     productFlavors.getByName("github").signingConfig = signingConfigs.getByName("clayra")
     productFlavors.getByName("play").signingConfig = signingConfigs.findByName("upload")
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            // Also preinstalled on the runner (Android SDK cmake packages: 3.31.5, 4.1.2).
+            version = "3.31.5"
+        }
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
@@ -99,7 +110,12 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            all { it.systemProperty("roborazzi.test.record", "true"); it.maxHeapSize = "3g" }
+            all {
+                it.systemProperty("roborazzi.test.record", "true"); it.maxHeapSize = "3g"
+                // CI builds the native library for the host too (check-branch.yml), so the JVM tests
+                // also run the native simplifier; without it those tests are skipped.
+                System.getenv("CLAYRA_HOST_LIB")?.let { dir -> it.systemProperty("java.library.path", dir) }
+            }
         }
     }
 
