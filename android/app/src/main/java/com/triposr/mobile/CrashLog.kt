@@ -123,7 +123,7 @@ object CrashLog {
     @Synchronized
     fun log(message: String) {
         val line = "${time.format(Date())} ${message}"
-        android.util.Log.i("TripoSR", message)
+        runCatching { android.util.Log.i("TripoSR", message) } // plain JVM unit tests have no android.util.Log
         lines.addLast(line)
         while (lines.size > MAX_LINES) lines.removeFirst()
         runCatching { File(dir, "session.log").appendText(line + "\n") }
