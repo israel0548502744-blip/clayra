@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -85,7 +86,7 @@ private const val WIZARD_MAX_TRIANGLES = 300_000
 internal fun PrintWizard(
     mesh: Mesh, print: PrintModel?, busy: Boolean, baseCut: Float, onBaseCut: (Float) -> Unit,
     onBusy: (Boolean) -> Unit, onReplace: (Mesh, String) -> Unit, onPreview: (Mesh?) -> Unit,
-    onExport: (ExportFormat, Boolean) -> Unit, pitchDeg: Float? = null,
+    onExport: (ExportFormat, Boolean) -> Unit, pitchDeg: Float? = null, onParts: (() -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -314,6 +315,8 @@ internal fun PrintWizard(
         }
         Text(tr("3MF במילימטרים, ציר Z למעלה, בגובה {0} מ״מ. נפתח ב-Bambu Handy, OrcaSlicer, PrusaSlicer ו-Cura.", (height ?: measuredH).roundToInt()),
             color = C.Sub, fontSize = 12.sp)
+        // Too big for the printer, or easier in pieces: cut it, with pins to join the parts (ui/PartsScreen.kt).
+        if (onParts != null) SoftButton(tr("חיתוך לחלקים ופינים"), Modifier.fillMaxWidth(), Icons.Rounded.ContentCut, enabled = !busy) { onParts() }
     }
 }
 

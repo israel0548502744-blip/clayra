@@ -178,6 +178,7 @@ fun ResultScreen() {
     var cleaned by remember { mutableStateOf<Mesh?>(null) }
     var solidifying by remember { mutableStateOf<Float?>(null) }
     var big by remember { mutableStateOf(false) }
+    var partsOpen by remember { mutableStateOf(false) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Printability.clearCache() } }
     fun leaveClean() { view?.stopEdit(); clean = null; ring = null; stretch = floatArrayOf(1f, 1f, 1f); applied = floatArrayOf(1f, 1f, 1f) }
     androidx.activity.compose.BackHandler(enabled = clean != null || big) { if (clean != null) leaveClean() else big = false }
@@ -215,7 +216,17 @@ fun ResultScreen() {
         v.setMesh(mesh)
         v.startEdit()?.let { clean = it; tool = MeshView.Tool.PULL }
     }
-    val formats = ExportFormat.available(mesh)
+    // Export with fewer triangles: a simplified copy for the file only (the project's model stays).
+    var exportTarget by remember(mesh) { mutableStateOf<Int?>(null) }
+    var exportCopy by remember(mesh) { mutableStateOf<Mesh?>(null) }
+    LaunchedEffect(mesh, exportTarget) {
+        exportCopy = null
+        val t = exportTarget ?: return@LaunchedEffect
+        exportCopy = withContext(Dispatchers.Default) { com.triposr.mobile.MeshSimplify.toTriangles(mesh, t) }
+    }
+    val exportMesh: Mesh? = if (exportTarget == null) mesh else exportCopy
+    // A simplified copy has no baked texture, so no OBJ+PNG.
+    val formats = ExportFormat.available(mesh).filter { exportTarget == null || it != ExportFormat.OBJ_ZIP }
     if (format !in formats) format = ExportFormat.GLB
 
     /** Runs [write] off the main thread and records how long the export took. */
@@ -223,16 +234,18 @@ fun ResultScreen() {
         val t0 = System.nanoTime()
         val r = withContext(Dispatchers.IO) { write() }
         val s = (System.nanoTime() - t0) / 1e9
-        CrashLog.log("Export ${fmt.name} in %.2fs (${mesh.triangleCount} triangles, texture ${mesh.texture?.size ?: 0}px)".format(s))
+        val m = exportMesh ?: mesh
+        CrashLog.log("Export ${fmt.name} in %.2fs (${m.triangleCount} triangles, texture ${m.texture?.size ?: 0}px)".format(s))
         exportTime = tr("ייצוא {0}: %.1f ש׳", fmt.label).format(s)
         return r
     }
 
     fun export(fmt: ExportFormat = format, action: (android.net.Uri) -> Unit) {
+        val src = exportMesh ?: return Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
         busy = true
         scope.launch {
             try {
-                val uri = timedExport(fmt) { Actions.exportToCache(ctx, mesh, fmt, project.name) }
+                val uri = timedExport(fmt) { Actions.exportToCache(ctx, src, fmt, project.name) }
                 action(uri)
             } catch (e: Throwable) {
                 CrashLog.error("export", e); Actions.toast(ctx, tr("הייצוא נכשל: {0}", e.message))
@@ -240,6 +253,8 @@ fun ResultScreen() {
         }
     }
 
+    // Cutting into parts (ui/PartsScreen.kt) takes the whole screen, on the print check's model.
+    print?.takeIf { partsOpen }?.let { pm -> PartsScreen(project, pm) { partsOpen = false }; return }
     Column(Modifier.fillMaxSize()) {
         val editor = clean
         if (editor != null) TopBar(tr("עריכה במגע"), onBack = { leaveClean() }) {
@@ -312,6 +327,8 @@ fun ResultScreen() {
                     Icon(if (big) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, tr(if (big) "הקטן" else "הגדל"),
                         tint = Color.White, modifier = Modifier.size(22.dp))
                 }
+                // Colour, clay (matte, no texture: how it prints) or the triangles (CreateGoals.kt).
+                if (clean == null) ViewModeBar(colors, wire, Modifier.align(Alignment.TopStart).padding(12.dp)) { c, w -> colors = c; wire = w }
             }
         if (editor != null) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -517,6 +534,20 @@ fun ResultScreen() {
                         AppState.mesh = AppState.originalMesh; edited = false; smoothIt = 0f; reduce = 0f; cleaned = null
                     }
                 }
+                // Even triangles for the touch-up brushes (QEM with regularizing, meshoptimizer).
+                SoftButton(tr("רשת אחידה לעריכה"), Modifier.fillMaxWidth(), Icons.Rounded.GridOn, enabled = !busy) {
+                    busy = true
+                    scope.launch {
+                        val base = mesh
+                        val m = withContext(Dispatchers.Default) {
+                            com.triposr.mobile.MeshSimplify.toTriangles(base, com.triposr.mobile.MeshBudget.evenTarget(base.triangleCount),
+                                com.triposr.mobile.MeshSimplify.Mode.EVEN)
+                        }
+                        busy = false
+                        AppState.mesh = m; cleaned = m; edited = true
+                        Actions.toast(ctx, tr("הרשת אחידה עכשיו: {0} משולשים. לחץ \"שמור שינויים בפרויקט\" כדי לשמור.", triangleText(m.triangleCount)))
+                    }
+                }
                 if (edited) SoftButton(tr("שמור שינויים בפרויקט"), Modifier.fillMaxWidth(), color = C.Green) {
                     scope.launch(Dispatchers.IO) { AppState.saveEdits(mesh) }
                     edited = false; smoothIt = 0f; reduce = 0f; cleaned = null
@@ -534,7 +565,8 @@ fun ResultScreen() {
                 },
                 onPreview = { m -> thinPreview = m; showThin = m != null },
                 onExport = { f, open -> export(f) { if (open) openIn(ctx, it, f) else Actions.share(ctx, it, f) } },
-                pitchDeg = remember(project.id) { CaptureTilt.load(project.dir(ctx)) })
+                pitchDeg = remember(project.id) { CaptureTilt.load(project.dir(ctx)) },
+                onParts = { showThin = false; thinPreview = null; partsOpen = true })
 
                 }
                 else -> {
@@ -551,16 +583,18 @@ fun ResultScreen() {
                     ExportFormat.WRL -> tr("הדפסה בצבע מלא (שירותי הדפסה, מדפסות צבע): מתוקן, במילימטרים, עם הצבעים")
                     ExportFormat.PLY -> tr("סריקות ו-MeshLab, צבע לכל קודקוד (בלי הטקסטורה)")
                 }, color = C.Sub, fontSize = 12.sp)
+                TriangleCountChoice(mesh, format, exportTarget, exportCopy) { exportTarget = it }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GradientButton(tr("שתף מודל"), Modifier.weight(1f), Icons.Rounded.Share, enabled = !busy) {
                         if (format == ExportFormat.STL || format == ExportFormat.THREE_MF) AppState.printFormat = format.name
                         export { Actions.share(ctx, it, format) }
                     }
                     SoftButton(tr("שמור"), Modifier.weight(0.8f), Icons.Rounded.Download, enabled = !busy) {
+                        val src = exportMesh ?: return@SoftButton Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
                         busy = true
                         scope.launch {
                             try {
-                                val path = timedExport(format) { Actions.saveToDownloads(ctx, mesh, format, project.name) }
+                                val path = timedExport(format) { Actions.saveToDownloads(ctx, src, format, project.name) }
                                 Actions.toast(ctx, tr("נשמר: {0}", path))
                             } catch (e: Throwable) {
                                 CrashLog.error("save", e); Actions.toast(ctx, tr("השמירה נכשלה: {0}", e.message))
@@ -629,7 +663,7 @@ internal fun fieldColors() = OutlinedTextFieldDefaults.colors(
 @Composable
 internal fun PrintSection(print: PrintModel?, showThin: Boolean, busy: Boolean, baseCut: Float = 0f,
                          onBaseCut: (Float) -> Unit = {}, solidifying: Float? = null, onSolidify: (() -> Unit)? = null,
-                         onShowThin: (Boolean) -> Unit, onExport: (ExportFormat) -> Unit) {
+                         onShowThin: (Boolean) -> Unit, onExport: (ExportFormat) -> Unit, onParts: (() -> Unit)? = null) {
     var cutDraft by remember(baseCut) { mutableFloatStateOf(if (baseCut > 0f) baseCut else 3f) }
     Section(title = tr("הדפסה בתלת־ממד")) {
         if (print == null) {
@@ -675,6 +709,8 @@ internal fun PrintSection(print: PrintModel?, showThin: Boolean, busy: Boolean, 
         }
         Text(tr("עומד על הבסיס, ציר Z למעלה, במילימטרים. 3MF נפתח ישירות ב-Bambu Studio, PrusaSlicer ו-Cura."),
             color = C.Sub, fontSize = 12.sp)
+        // Too big for the printer, or easier in pieces: cut it, with pins to join the parts.
+        if (onParts != null) SoftButton(tr("חיתוך לחלקים ופינים"), Modifier.fillMaxWidth(), Icons.Rounded.ContentCut, enabled = !busy) { onParts() }
     }
 }
 

@@ -22,11 +22,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.14.3"
-      - name: Compile and run unit tests
-        run: gradle -p android compileGithubReleaseKotlin testGithubReleaseUnitTest --no-daemon --continue
+      - name: Build the native library for the host (the JVM unit tests run the native simplifier)
+        run: |
+          cmake -S android/app/src/main/cpp -B /tmp/clayra-host -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/clayra-host
+          echo "CLAYRA_HOST_LIB=/tmp/clayra-host" >> "$GITHUB_ENV"
+      - name: Compile (Kotlin and native) and run unit tests
+        run: gradle -p android compileGithubReleaseKotlin stripGithubReleaseDebugSymbols testGithubReleaseUnitTest --no-daemon --continue
+      - name: Native library size
+        if: always()
+        run: |
+          for f in $(find android/app/build/intermediates -path '*stripped_native_libs*' -name 'libclayra_mesh.so'); do
+            echo "$f: $(stat -c %s "$f") bytes, $(gzip -9 -c "$f" | wc -c) compressed"
+          done || true
       - name: Test report summary
         if: always()
         run: |
           for f in android/app/build/test-results/testGithubReleaseUnitTest/*.xml; do
             [ -f "$f" ] && grep -o '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f"
+            [ -f "$f" ] && grep -o '<failure message="[^"]*"' "$f" | head -5
           done || true
+          # What the mesh simplification tests measured (sizes, errors, timings).
+          grep -h -E "^(Simplify|Sphere|Fallback|Edge length)" android/app/build/test-results/testGithubReleaseUnitTest/TEST-com.triposr.mobile.MeshSimplifyTest.xml || true

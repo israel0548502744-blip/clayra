@@ -100,7 +100,10 @@ object Settings {
     fun turboSteps(ctx: Context) = prefs(ctx).getInt("turbo_steps", DEFAULT_TURBO_STEPS).coerceIn(TURBO_STEPS)
     fun setTurboSteps(ctx: Context, v: Int) = prefs(ctx).edit().putInt("turbo_steps", v.coerceIn(TURBO_STEPS)).apply()
     const val DEFAULT_TURBO_STEPS = 5
-    val TURBO_STEPS = 5..20
+    /** 3 is the "quick draft" (Tencent's FlashVDM: simple objects still come out well); the consistency
+     *  schedule (SgEngine.consistencySigmas) takes any count. */
+    const val DRAFT_TURBO_STEPS = 3
+    val TURBO_STEPS = DRAFT_TURBO_STEPS..20
 
     /** Advanced, Hunyuan Turbo only: guidance strength (the model takes it as an input). Higher:
      *  sharper, more pronounced details; lower: softer surface. 5 is Tencent's default. */

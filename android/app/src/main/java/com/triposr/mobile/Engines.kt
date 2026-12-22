@@ -103,7 +103,8 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
             progress = { s, p -> job.stage(s, p, s.label) },
             cancelled = job.cancelled)
         return EngineResult(out.mesh, out.timings, eng.encoderBackend,
-            job.quality.label + (out.fieldCheck?.let { " · ${it}" } ?: "") + (job.seed?.takeIf { it != 0L }?.let { tr(" · וריאציה {0}", it) } ?: ""))
+            job.quality.label + (out.fieldCheck?.let { " · ${it}" } ?: "") +
+                (if (cfg.pointDiffusion != null && PointSampler.fast(ctx)) tr(" · נקודות מהירות") else "") + (job.seed?.takeIf { it != 0L }?.let { tr(" · וריאציה {0}", it) } ?: ""))
     }
 
     override fun close() {
@@ -148,7 +149,7 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
             val turbo = model == Generator.HUNYUAN_TURBO
             val steps = when {
                 tripoSG -> Settings.sgSteps(ctx)
-                turbo && sg.config.pcmTimesteps > 0 -> Settings.turboSteps(ctx)
+                turbo && sg.config.pcmTimesteps > 0 -> Goals.turboSteps(ctx)
                 else -> sg.config.defaultSteps
             }
             if (turbo) sg.guidance = Settings.turboGuidance(ctx)
