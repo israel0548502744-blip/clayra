@@ -122,4 +122,56 @@ class MeshColorProjectionTest {
         assertTrue("front right: $frontOk of $front", frontOk > front * 0.97f)
         assertTrue("back takes its region's colour: $ok of $back", ok > back * 0.8f)
     }
+
+    @Test fun cubeFrontIsSeenBackAndSidesAreNot() {
+        // A cube seen straight from the front: its front face is trusted fully, the back face not at
+        // all (facing away), the sides edge-on not at all either; the front face takes its pixels.
+        val m = field(64, 1.1f) { x, y, z -> 0.6f - maxOf(abs(x), abs(y), abs(z)) }
+        val pic = frontView(m, 512) { _, _, z -> if (z > 0.55f) red else green }
+        val proj = MeshColor.project(m, pic, search = false, known = true)
+        val col = MeshColor.paint(m, proj)
+        val p = m.positions; val n = m.normals
+        var front = 0; var frontFull = 0; var frontRed = 0; var back = 0; var backSeen = 0; var side = 0; var sideSeen = 0
+        for (v in 0 until m.vertexCount) {
+            val x = p[v * 3]; val y = p[v * 3 + 1]; val z = p[v * 3 + 2]
+            // Away from the edges, where Surface Nets rounds the corners.
+            if (maxOf(abs(x), abs(y)) > 0.5f && z > 0.5f) continue
+            val w = proj.weight(x, y, z, n[v * 3], n[v * 3 + 1], n[v * 3 + 2])
+            when {
+                n[v * 3 + 2] > 0.95f -> { front++; if (w >= 0.999f) frontFull++; if (near(col, v, red)) frontRed++ }
+                n[v * 3 + 2] < -0.95f -> { back++; if (w > 0f) backSeen++ }
+                abs(n[v * 3 + 2]) < 0.05f -> { side++; if (w > 0f) sideSeen++ }
+            }
+        }
+        assertTrue("found the faces: $front $back $side", front > 50 && back > 50 && side > 50)
+        assertTrue("front trusted: $frontFull of $front", frontFull > front * 0.97f)
+        assertTrue("front painted red: $frontRed of $front", frontRed > front * 0.97f)
+        assertEquals("back never takes a pixel", 0, backSeen)
+        assertEquals("sides edge-on take no pixel", 0, sideSeen)
+    }
+
+    @Test fun theFillReachesEveryVertex() {
+        // One colour all over: whatever the camera can't see is filled in from what it sees, so the
+        // whole ball, back included, ends up that colour (no black or unset vertex anywhere).
+        val m = field(72, 1.1f) { x, y, z -> ball(x, y, z, 0f, 0.1f, 0f, 0.7f) }
+        val pic = frontView(m, 384) { _, _, _ -> green }
+        val col = MeshColor.paint(m, MeshColor.project(m, pic, search = false, known = true))
+        var off = 0
+        for (v in 0 until m.vertexCount) if (!near(col, v, green, 0.12f)) off++
+        assertEquals("vertices not filled with the ball's colour", 0, off)
+    }
+
+    @Test fun paintingADenseMeshIsQuick() {
+        // About 130K triangles (the phone's models are up to ~300K): projection and painting on the
+        // JVM, timed for the log. A loose bound only, CI machines vary; the phone's time is an estimate.
+        val m = field(170, 1.1f) { x, y, z -> ball(x, y, z, 0f, 0f, 0f, 0.8f) }
+        val pic = frontView(m, 512) { x, _, _ -> if (x < 0f) red else blue }
+        val t0 = System.nanoTime()
+        val proj = MeshColor.project(m, pic, search = false, known = true)
+        val col = MeshColor.paint(m, proj)
+        val s = (System.nanoTime() - t0) / 1e9
+        println("paint %d triangles in %.2fs".format(m.triangleCount, s))
+        assertEquals(m.vertexCount * 3, col.size)
+        assertTrue("took ${s}s", s < 30.0)
+    }
 }

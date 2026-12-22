@@ -185,4 +185,27 @@ class FilamentsTest {
         val pt = p.getElementsByTagNameNS(CORE, "triangle")
         for (t in 0 until pt.length) assertTrue(!(pt.item(t) as Element).hasAttribute("paint_color"))
     }
+
+    @Test fun snappedCopyTakesTheSamePaletteAndExports() {
+        // The lighter export copy: its averaged colours snap to the filaments found on the full model.
+        val m = painted(sphere()) { _, y, _ -> if (y > 0.1f) blue else red }
+        val r = Filaments.reduce(m, 4)
+        val coarse = painted(sphere(40)) { _, y, _ ->
+            // Averaged by a simplifier: a little off the original colours.
+            if (y > 0.1f) floatArrayOf(0.15f, 0.25f, 0.85f) else floatArrayOf(0.8f, 0.15f, 0.12f)
+        }
+        val s = Filaments.snapped(coarse, r.palette)
+        assertTrue(s.filaments === r.palette && s.filamentBase === coarse)
+        val blueLabel = (0 until r.count).first { near(r.palette, it, blue, 0.15f) }
+        for (v in 0 until s.vertexCount) {
+            val want = if (coarse.positions[v * 3 + 1] > 0.1f) blueLabel else 1 - blueLabel
+            // Vertices on the border may go either way after the triangle vote.
+            if (abs(coarse.positions[v * 3 + 1] - 0.1f) < 0.1f) continue
+            assertTrue("vertex $v", near(s.colors, v, floatArrayOf(r.palette[want * 3], r.palette[want * 3 + 1], r.palette[want * 3 + 2]), 1e-6f))
+        }
+        val out = ByteArrayOutputStream()
+        MeshTools.write(s, ExportFormat.THREE_MF, out)
+        val root = model3mf(out.toByteArray())
+        assertEquals(2, root.getElementsByTagNameNS("http://schemas.microsoft.com/3dmanufacturing/core/2015/02", "base").length)
+    }
 }
