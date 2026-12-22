@@ -177,6 +177,7 @@ fun ResultScreen() {
     var cleaned by remember { mutableStateOf<Mesh?>(null) }
     var solidifying by remember { mutableStateOf<Float?>(null) }
     var big by remember { mutableStateOf(false) }
+    var partsOpen by remember { mutableStateOf(false) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { Printability.clearCache() } }
     fun leaveClean() { view?.stopEdit(); clean = null; ring = null; stretch = floatArrayOf(1f, 1f, 1f); applied = floatArrayOf(1f, 1f, 1f) }
     androidx.activity.compose.BackHandler(enabled = clean != null || big) { if (clean != null) leaveClean() else big = false }
@@ -251,6 +252,8 @@ fun ResultScreen() {
         }
     }
 
+    // Cutting into parts (ui/PartsScreen.kt) takes the whole screen, on the print check's model.
+    print?.takeIf { partsOpen }?.let { pm -> PartsScreen(project, pm) { partsOpen = false }; return }
     Column(Modifier.fillMaxSize()) {
         val editor = clean
         if (editor != null) TopBar(tr("עריכה במגע"), onBack = { leaveClean() }) {
@@ -582,7 +585,8 @@ fun ResultScreen() {
                     if (on && thinPreview == null && pm != null) thinPreview = Printability.thicknessPreview(pm)
                     showThin = on
                 },
-                onExport = { f -> export(f) { Actions.share(ctx, it, f) } })
+                onExport = { f -> export(f) { Actions.share(ctx, it, f) } },
+                onParts = { showThin = false; partsOpen = true })
 
                 }
                 else -> {
@@ -679,7 +683,7 @@ internal fun fieldColors() = OutlinedTextFieldDefaults.colors(
 @Composable
 internal fun PrintSection(print: PrintModel?, showThin: Boolean, busy: Boolean, baseCut: Float = 0f,
                          onBaseCut: (Float) -> Unit = {}, solidifying: Float? = null, onSolidify: (() -> Unit)? = null,
-                         onShowThin: (Boolean) -> Unit, onExport: (ExportFormat) -> Unit) {
+                         onShowThin: (Boolean) -> Unit, onExport: (ExportFormat) -> Unit, onParts: (() -> Unit)? = null) {
     var cutDraft by remember(baseCut) { mutableFloatStateOf(if (baseCut > 0f) baseCut else 3f) }
     Section(title = tr("הדפסה בתלת־ממד")) {
         if (print == null) {
@@ -725,6 +729,8 @@ internal fun PrintSection(print: PrintModel?, showThin: Boolean, busy: Boolean, 
         }
         Text(tr("עומד על הבסיס, ציר Z למעלה, במילימטרים. 3MF נפתח ישירות ב-Bambu Studio, PrusaSlicer ו-Cura."),
             color = C.Sub, fontSize = 12.sp)
+        // Too big for the printer, or easier in pieces: cut it, with pins to join the parts.
+        if (onParts != null) SoftButton(tr("חיתוך לחלקים ופינים"), Modifier.fillMaxWidth(), Icons.Rounded.ContentCut, enabled = !busy) { onParts() }
     }
 }
 
