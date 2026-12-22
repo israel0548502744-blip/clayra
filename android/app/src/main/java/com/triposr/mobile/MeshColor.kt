@@ -39,12 +39,14 @@ object MeshColor {
      *  pixels at the outline leave no hard seam or halo. */
     private const val FACE_LO = 0.15f
     private const val FACE_HI = 0.45f
-    /** The far back: at most this much of the picture's blurred colour straight through the
-     *  object (as if mirrored), mixed into the colour spread from the outline. A heavy blur, so
-     *  regions carry over (a red shirt stays red at the back) but no face or print does. */
-    private const val BACK_MIX = 0.4f
+    /** The far back: at most this much of the picture's blurred colour at the mirrored point
+     *  (front to back), mixed into the colour spread from the outline, fading in with the
+     *  distance from the outline. Blurred, so regions carry over (a red shirt stays red at the
+     *  back) but fine prints don't. Measured on the test figure (MeshColorTest): back right
+     *  72-74% -> 76-78%; straight through without the mirror was worse from above. */
+    private const val BACK_MIX = 0.85f
     /** Cells across the blurred picture. */
-    private const val LOW = 24
+    private const val LOW = 48
     /** Outline grid for the search and the bending. */
     private const val G = 128
     /** Depth grid for what the camera sees. */
@@ -124,9 +126,9 @@ object MeshColor {
                 }
                 known = next
             }
-            // Blur: three 3x3 box passes.
+            // Blur: one 3x3 box pass (with the cells' own averaging, enough to lose prints and faces).
             val t = FloatArray(g.size)
-            repeat(3) {
+            repeat(1) {
                 for (y in 0 until LOW) for (x in 0 until LOW) for (k in 0..2) {
                     var sum = 0f; var n = 0
                     for (dy in -1..1) for (dx in -1..1) {
@@ -329,9 +331,24 @@ object MeshColor {
             return t * t * (3f - 2f * t)
         }
 
-        /** The blurred picture straight through the object at the point (as if mirrored to the back). */
+        /** Middle of the mesh's box, for the mirror. */
+        private val mid: FloatArray by lazy {
+            val lo = FloatArray(3) { Float.MAX_VALUE }; val hi = FloatArray(3) { -Float.MAX_VALUE }
+            val p = mesh.positions
+            for (i in 0 until mesh.vertexCount) for (k in 0..2) { lo[k] = min(lo[k], p[i * 3 + k]); hi[k] = max(hi[k], p[i * 3 + k]) }
+            FloatArray(3) { (lo[it] + hi[it]) / 2 }
+        }
+
+        /**
+         * The blurred picture at the point mirrored front to back: across the upright plane
+         * through the middle of the mesh, square to the camera's direction around the up axis.
+         */
         fun sampleLow(x: Float, y: Float, z: Float, out: FloatArray, at: Int) {
-            frame.uv(x, y, z, m)
+            val d = cam.dir
+            val hl = sqrt(d[0] * d[0] + d[2] * d[2]).coerceAtLeast(1e-6f)
+            val hx = d[0] / hl; val hz = d[2] / hl
+            val s = 2f * ((x - mid[0]) * hx + (z - mid[2]) * hz)
+            frame.uv(x - s * hx, y, z - s * hz, m)
             picture.sampleLow(m[0], m[1], out, at)
         }
 
@@ -363,9 +380,12 @@ object MeshColor {
 
     /**
      * Finds the camera for [mesh] seen in [front]. [search] false keeps a level, far camera (only
-     * the direction around the up axis is searched), as before.
+     * the direction around the up axis is searched), as before. [known]: the model faces the
+     * camera (Hunyuan makes it from a front view), so only the camera's height and distance are
+     * searched, never its direction around the up axis: round shapes look alike from every side,
+     * and a guessed side turned the painting sideways (MeshColorProjectionTest).
      */
-    fun project(mesh: Mesh, front: Bitmap, back: Bitmap? = null, search: Boolean = true): Projection {
+    fun project(mesh: Mesh, front: Bitmap, back: Bitmap? = null, search: Boolean = true, known: Boolean = false): Projection {
         val pic = Picture(front)
         val target = pic.outline(G)
         // The outline needs only part of a dense mesh's vertices.
@@ -378,17 +398,18 @@ object MeshColor {
         fun worth(c: Cam) = score(c) - if (c.el == 0f && c.dist == 0f) 0f else 0.01f
 
         var best = Cam(0f, 0f)
-        for (k in 1 until VIEWS) { val c = Cam(k * 360f / VIEWS, 0f); if (score(c) > score(best)) best = c }
+        if (!known) for (k in 1 until VIEWS) { val c = Cam(k * 360f / VIEWS, 0f); if (score(c) > score(best)) best = c }
+        val turns = if (known) floatArrayOf(0f) else floatArrayOf(-15f, -7.5f, 0f, 7.5f, 15f)
         if (search) {
             val around = setOf(best.az, 0f)
-            for (az0 in around) for (daz in floatArrayOf(-15f, -7.5f, 0f, 7.5f, 15f))
+            for (az0 in around) for (daz in turns)
                 for (el in floatArrayOf(0f, 10f, 20f, 30f)) for (d in floatArrayOf(0f, 8f, 5f, 3.5f, 2.5f)) {
                     val c = Cam(az0 + daz, el, d)
                     if (worth(c) > worth(best)) best = c
                 }
             // Finer, around the best.
             val b0 = best
-            for (daz in floatArrayOf(-5f, 0f, 5f)) for (del in floatArrayOf(-5f, 0f, 5f)) for (f in floatArrayOf(0.8f, 1f, 1.25f)) {
+            for (daz in if (known) floatArrayOf(0f) else floatArrayOf(-5f, 0f, 5f)) for (del in floatArrayOf(-5f, 0f, 5f)) for (f in floatArrayOf(0.8f, 1f, 1.25f)) {
                 val el = b0.el + del
                 if (el < 0f) continue
                 val c = Cam(b0.az + daz, el, b0.dist * f)
@@ -443,7 +464,7 @@ object MeshColor {
             if (w >= 0.5f) continue  // trusted: it is one of the colours the fill starts from
             for (k in 0..2) out[i * 3 + k] = out[i * 3 + k] + w * (photo[i * 3 + k] - out[i * 3 + k])
         }
-        CrashLog.log("Mesh colors: ${seen * 100 / n.coerceAtLeast(1)}% of vertices seen face-on, ${faded * 100 / n.coerceAtLeast(1)}% faded, %.2fs"
+        CrashLog.log("Mesh colors: ${seen * 100 / n.coerceAtLeast(1)}%% of vertices seen face-on, ${faded * 100 / n.coerceAtLeast(1)}%% faded, %.2fs"
             .format(java.util.Locale.US, (System.nanoTime() - t0) / 1e9))
         return out
     }

@@ -439,7 +439,8 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                 CrashLog.log("${tag}: ${m.triangleCount} triangles, simplified to the limit ${maxTriangles}")
                 m = MeshTools.simplify(m, 1f - maxTriangles.toFloat() / m.triangleCount)
             }
-            m.colors = runCatching { MeshColor.project(m, cut).also { projection = it }.let { MeshColor.paint(m, it) } }
+            // Hunyuan's models face the camera (made from a front view); TripoSG's direction is searched.
+            m.colors = runCatching { MeshColor.project(m, cut, known = model != Generator.TRIPOSG).also { projection = it }.let { MeshColor.paint(m, it) } }
                 .onFailure { CrashLog.error("${tag} colors", it) }
                 .getOrElse { FloatArray(m.positions.size) { 0.82f } }
             m
