@@ -75,6 +75,16 @@ class CreateGoalsTest {
         assertEquals(20.0, RunTimes.remaining(guess, Generator.SF3D.stages, Stage.LOAD, 0f), 1e-6)
     }
 
+    @Test fun fastPointsRunsAreTimedApart() {
+        val slow = "22.12 05:00 engine=spar3d backend=NPU total=40.0s DENOISE=20.0 tri=1 quality=בינונית"
+        val fast = "22.12 05:01 engine=spar3d backend=NPU total=28.0s DENOISE=8.0 tri=1 quality=בינונית · נקודות מהירות"
+        val runs = RunTimes.parseAll(listOf(slow, fast))
+        assertTrue(runs[1].fastPoints)
+        assertEquals(28.0, RunTimes.estimate(runs, Generator.SPAR3D, null, fastPoints = true), 1e-9)
+        assertEquals(40.0, RunTimes.estimate(runs, Generator.SPAR3D, null, fastPoints = false), 1e-9)
+        assertEquals(34.0, RunTimes.estimate(runs, Generator.SPAR3D, null), 1e-9)
+    }
+
     @Test fun wording() {
         assertEquals("כ-20 שניות", RunTimes.formatAbout(20.4))
         assertEquals("כ-25 שניות", RunTimes.formatAbout(26.0))

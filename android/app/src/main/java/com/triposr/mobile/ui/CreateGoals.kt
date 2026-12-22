@@ -144,7 +144,8 @@ fun ProcessingEta(job: JobState) {
     val ctx = LocalContext.current
     val model = remember(job.model) { Generator.entries.firstOrNull { it.label == job.model } }
     val perStage = remember(model, job.plan) {
-        model?.let { RunTimes.stageSeconds(RunTimes.parseAll(Engines.recentRuns(ctx)), it, Goals.stepsFor(ctx, it), job.plan) }
+        model?.let { RunTimes.stageSeconds(RunTimes.parseAll(Engines.recentRuns(ctx)), it, Goals.stepsFor(ctx, it), job.plan,
+            fastPoints = if (it == Generator.SPAR3D) com.triposr.mobile.PointSampler.fast(ctx) else null) }
     }
     var warm by remember { mutableStateOf(false) }
     // Re-read the heat every few seconds; the estimate follows the progress on its own. Screenshot tests

@@ -6,7 +6,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** One past generation, read back from the line Engines.record keeps ("Model runs" in diagnostics). */
-data class PastRun(val engine: String, val total: Double, val stages: Map<String, Double>, val steps: Int?, val failed: Boolean)
+data class PastRun(val engine: String, val total: Double, val stages: Map<String, Double>, val steps: Int?, val failed: Boolean,
+                   /** SPAR3D with "fast points" (PointSampler), as the quality text says. */
+                   val fastPoints: Boolean = false)
 
 /**
  * This phone's own times: how long a model took here before, for the create screen's goals ("כ-22 שניות")
@@ -32,7 +34,8 @@ object RunTimes {
             if (Stage.entries.none { it.name == name }) null else name to m.groupValues[2].toDouble()
         }.toMap()
         val steps = STEPS.find(line.substringAfter(" quality=", ""))?.groupValues?.get(1)?.toIntOrNull()
-        return PastRun(engine, total, stages, steps, failed)
+        val quality = line.substringAfter(" quality=", "")
+        return PastRun(engine, total, stages, steps, failed, quality.contains("נקודות מהירות") || quality.contains("fast points"))
     }
 
     fun parseAll(lines: List<String>): List<PastRun> = lines.mapNotNull { parse(it) }
@@ -45,8 +48,9 @@ object RunTimes {
     }
 
     /** Finished runs of [g] (with [steps] for Turbo, whose time depends on them), last [LAST], oldest first. */
-    fun matching(runs: List<PastRun>, g: Generator, steps: Int?): List<PastRun> =
-        runs.filter { r -> !r.failed && r.total > 0 && r.engine == g.id && (g != Generator.HUNYUAN_TURBO || steps == null || r.steps == steps) }
+    fun matching(runs: List<PastRun>, g: Generator, steps: Int?, fastPoints: Boolean? = null): List<PastRun> =
+        runs.filter { r -> !r.failed && r.total > 0 && r.engine == g.id && (g != Generator.HUNYUAN_TURBO || steps == null || r.steps == steps) &&
+            (fastPoints == null || r.fastPoints == fastPoints) }
             .takeLast(LAST)
 
     /**
@@ -61,16 +65,16 @@ object RunTimes {
     }
 
     /** The whole run: the median of this phone's last runs of it, else [fallbackSeconds]. */
-    fun estimate(runs: List<PastRun>, g: Generator, steps: Int?): Double =
-        median(matching(runs, g, steps).map { it.total }) ?: fallbackSeconds(g, steps)
+    fun estimate(runs: List<PastRun>, g: Generator, steps: Int?, fastPoints: Boolean? = null): Double =
+        median(matching(runs, g, steps, fastPoints).map { it.total }) ?: fallbackSeconds(g, steps)
 
     /**
      * Seconds per stage of [plan]: each stage's median over the runs that timed it; a stage none timed
      * gets its share (Stage.weight) of [estimate].
      */
-    fun stageSeconds(runs: List<PastRun>, g: Generator, steps: Int?, plan: List<Stage>): Map<Stage, Double> {
-        val m = matching(runs, g, steps)
-        val total = estimate(runs, g, steps)
+    fun stageSeconds(runs: List<PastRun>, g: Generator, steps: Int?, plan: List<Stage>, fastPoints: Boolean? = null): Map<Stage, Double> {
+        val m = matching(runs, g, steps, fastPoints)
+        val total = estimate(runs, g, steps, fastPoints)
         val weights = plan.sumOf { it.weight.toDouble() }.coerceAtLeast(1e-6)
         return plan.associateWith { s -> median(m.mapNotNull { it.stages[s.name] }) ?: total * s.weight / weights }
     }
