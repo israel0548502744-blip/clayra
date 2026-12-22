@@ -529,12 +529,16 @@ object AppState {
     }
 
     private var preloadJob: Job? = null
+    private var preloaded: Generator? = null
 
     /** Create screen: opens [g]'s first encoder graph ahead while the user decides (Engines.preload). */
     fun preload(g: Generator) {
         val pv = preview ?: return
         if (!::app.isInitialized || isRunning) return
         preloadJob?.cancel()
+        // Another model picked: what was opened ahead for the last one goes (also one still opening).
+        if (preloaded != null && preloaded != g) NpuPool.dropPreloaded()
+        preloaded = g
         preloadJob = scope.launch(Dispatchers.IO) {
             runCatching { Engines.preload(app, g, pv, isRunning) }.onFailure { CrashLog.log("Opening ahead failed: ${it.message}") }
         }
@@ -543,6 +547,7 @@ object AppState {
     /** The create screen was left: what was opened ahead and not used is closed (not when a run took over). */
     fun cancelPreload() {
         preloadJob?.cancel()
+        preloaded = null
         if (!isRunning) NpuPool.dropPreloaded()
     }
 
