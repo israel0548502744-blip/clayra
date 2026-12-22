@@ -488,7 +488,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
     // Lab app: why this phone can't run the chosen model (no matching NPU, too little memory), in plain words.
     val blocked = remember(generator) { if (BuildConfig.LAB) generator.unavailableReason(ctx) else null }
     val canStart = image != null && modelReady && blocked == null && !AppState.isRunning
-    fun create() { startError = AppState.start(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth) }
+    fun create() { startError = startCreate(ctx, generator, if (BuildConfig.LAB) null else backend, quality, removeBg, smooth) }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("תמונה לתלת־ממד"), onBack = { AppState.back() })
@@ -617,7 +617,11 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 Text(why, color = if (startError != null) C.Red else C.Amber, fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), textAlign = TextAlign.Center)
             }
-            GradientButton(tr("צור מודל 3D"), Modifier.fillMaxWidth(), sparkles = true, enabled = canStart) { create() }
+            // Several versions of the model, or every model, from this one photo (Variants.kt).
+            VariantOptions(generator, canStart = !AppState.isRunning, canCompare = image != null && !AppState.isRunning) {
+                startError = AppState.startCompare(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
+            }
+            GradientButton(createLabel(generator), Modifier.fillMaxWidth(), sparkles = true, enabled = canStart) { create() }
         }
     }
 }
@@ -785,6 +789,7 @@ fun ProcessingScreen() {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.enter(1)) {
                     GradientText("${(job.overall * 100).toInt()}%", 46.sp, brush = C.Primary)
                     Text(job.status, color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    job.batch?.let { BatchLine(it) }
                     Spacer(Modifier.height(6.dp))
                     val sec = if (LocalAnimations.current) rememberElapsed(job.startedAt) else 0L
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

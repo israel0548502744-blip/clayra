@@ -25,6 +25,8 @@ class EngineJob(
     val onAttempt: (Backend) -> Unit,
     /** A diffusion model draws a random seed for this run only ("try another seed"), whatever the setting says. */
     val newSeed: Boolean = false,
+    /** The seed for models that start from noise (several versions of one photo, Variants.kt); null = the model's usual one. */
+    val seed: Long? = null,
 )
 
 /** What a model made, and where it actually ran. */
@@ -97,11 +99,11 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
         CrashLog.log("Advanced: smooth=${smoothIterations} density=${density}")
         val chw = encoderInput(cfg, input)
         val out = eng.reconstruct(chw, job.quality.resolution, job.smooth, textureSize,
-            smoothIterations, density, checkField = cfg.sampler != null && Settings.checkField(ctx),
+            smoothIterations, density, checkField = cfg.sampler != null && Settings.checkField(ctx), seed = job.seed ?: 0L,
             progress = { s, p -> job.stage(s, p, s.label) },
             cancelled = job.cancelled)
         return EngineResult(out.mesh, out.timings, eng.encoderBackend,
-            job.quality.label + (out.fieldCheck?.let { " · ${it}" } ?: ""))
+            job.quality.label + (out.fieldCheck?.let { " · ${it}" } ?: "") + (job.seed?.takeIf { it != 0L }?.let { tr(" · וריאציה {0}", it) } ?: ""))
     }
 
     override fun close() {
@@ -151,7 +153,7 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
             }
             if (turbo) sg.guidance = Settings.turboGuidance(ctx)
             // Never 0 when drawn: 0 is the fixed seed, and "another seed" must give another shape.
-            val seed = if (!tripoSG && (Settings.randomSeed(ctx) || job.newSeed)) 1L + java.util.Random().nextInt(999_999) else 0L
+            val seed = job.seed ?: if (!tripoSG && (Settings.randomSeed(ctx) || job.newSeed)) 1L + java.util.Random().nextInt(999_999) else 0L
             CrashLog.log("${model.label}: steps ${steps}, guidance ${sg.guidance}, seed ${seed}")
             val smart = tripoSG && Settings.sgGuidanceInterval(ctx)
             val out = sg.generate(cut, steps, seed = seed, smoothIterations = if (job.smooth) Settings.smoothStrength(ctx) else 0,

@@ -391,6 +391,8 @@ fun ResultScreen() {
             return@Column
         }
         Spacer(Modifier.height(10.dp))
+        // Several results of the same photo: switch, pick, keep, or make one more (ui/Variants.kt).
+        if (!big) VariantBar(project, enabled = !edited && !busy)
         val printOk = print?.report?.watertight
         val tabs = listOf(tr("תצוגה"), tr("עריכה"), tr("בדיקה") + when (printOk) { true -> " ✓"; false -> " !"; null -> "" }, tr("ייצוא"))
         Box(Modifier.padding(horizontal = 20.dp)) { Segmented(tabs.indices.toList(), tab, { tabs[it] }, { tab = it }) }
@@ -756,6 +758,7 @@ fun ProjectsScreen() {
                 items(list, key = { it.id }) { p ->
                     Box(if (p.id == list.first().id) Modifier.tourTarget("project") else Modifier) {
                         ProjectThumb(p, Modifier.fillMaxWidth())
+                        VariantsBadge(p, Modifier.align(Alignment.TopStart).padding(16.dp))
                         Box(Modifier.align(Alignment.TopEnd).padding(16.dp).size(34.dp).clip(CircleShape)
                             .background((if (C.lab) Color(0xAA1E0F06) else Color(0xAA120B2A))).border(1.dp, Color(0x33FFFFFF), CircleShape)
                             .pressable { toDelete = p }, contentAlignment = Alignment.Center) {
