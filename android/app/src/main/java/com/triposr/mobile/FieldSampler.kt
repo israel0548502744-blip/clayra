@@ -33,7 +33,7 @@ object FieldSampler {
      * at the last level (boxes of 2 steps), where following the surface ("flood") already finds
      * every box a connected surface crosses.
      * [budget]: most points to query in all, the first lattice included. Each level gets a share
-     * of what is left (2× more for each finer level, as measured on test shapes); past it,
+     * of what is left (2× more for each finer level: 1/3 and then the rest for two levels); past it,
      * the boxes closest to the surface go first and the rest stay closed, filled in from their
      * corners (trilinear where their corners differ in sign). Int.MAX_VALUE = no limit (exact).
      * [fill]: the query graph's call size. A call's last chunk is padded up to it anyway, so boxes
@@ -65,12 +65,15 @@ object FieldSampler {
     }
 
     /**
-     * Hunyuan3D-2 mini and Turbo (SgEngine): a 65³ first lattice (every 4 steps of the 257³ grid),
+     * The Hunyuan3D-2 models (SgEngine): a 65³ first lattice (every 4 steps of the 257³ grid),
      * then 2 levels. The band is in the field's own slope, so the number of points follows the
-     * surface's size, not how soft the field is (the old |v| < 0.95 rule queried 1-7M points).
-     * [fill] is set from the pack's query chunk.
+     * surface's size, not how soft the field is: the old rule (|v| < 0.95 or a sign change, grown
+     * by one cell, at every level) queried 0.86M points for a sphere with a sharp field and 4.3M
+     * with a soft one; this takes 0.83-0.86M for both (FieldSamplerSgTest), and 0.4-1.1M on
+     * the test shapes in all. [budget] caps a noisy field (many tiny floaters) at 1.2M points,
+     * where the old rule took 4-17M. [fill] is set from the pack's query chunk.
      */
-    val SG = Params(stride = 4, band = 0.6f, dilate = 1, budget = 1_500_000, relativeBand = true,
+    val SG = Params(stride = 4, band = 0.6f, dilate = 1, budget = 1_200_000, relativeBand = true,
         bandCap = 0.95f, lastDilate = 0, maxRounds = 12)
 
     /**
@@ -116,7 +119,7 @@ object FieldSampler {
         perLevel += run()
         val slope = if (p.relativeBand) slope(field, res, coarse, ::inside) else Float.NaN
 
-        // Levels left (boxes of stride, stride/2, ..., 2 steps) and their budget weights 1, 4, 16, ...
+        // Levels left (boxes of stride, stride/2, ..., 2 steps) and their budget weights 1, 2, 4, ...
         val levels = Integer.numberOfTrailingZeros(p.stride)
         var level = 0
         var s = p.stride
@@ -144,7 +147,7 @@ object FieldSampler {
                 else -> p.band * s * slope
             }.coerceAtMost(p.bandCap)
             bands += band
-            // What this level may query: its share of what is left (finer levels weigh 4x more).
+            // What this level may query: its share of what is left (finer levels weigh 2x more).
             val levelBudget = if (!limited) Long.MAX_VALUE else {
                 var weights = 0L
                 for (m in level until levels) weights += 1L shl m

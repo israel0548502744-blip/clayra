@@ -61,6 +61,8 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
          *  float parts (3x larger); the int8 load test opened all 7 with 1.5 GB still free. */
         const val KEEP_FREE_MB = Limits.KEEP_FREE_MB
         const val LEVELS = 2
+        /** Typical points FieldSampler.SG queries (0.85-1.1M on test shapes), for the progress bar only. */
+        const val SG_POINTS_ESTIMATE = 1_000_000L
 
         fun filePrefix(model: Generator) = when (model) {
             Generator.TRIPOSG -> "sg"
@@ -666,83 +668,28 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                 }
 
                 try {
-                    var r = COARSE
-                    var g = r + 1
-                    var vals = FloatArray(g * g * g)
-                    total = vals.size.toLong() * 5  // rough: measured 1.0-1.8M points in all after a 275k first level
-                    query(r, IntArray(vals.size) { it }, vals.size, vals)
-                    val counts = arrayListOf(vals.size)
-                    repeat(LEVELS) { level ->
-                        // The last level only needs the cells the surface crosses: no extra coarse margin
-                        // (checked against the full shell by sg_eval.py field).
-                        val near = nearSurface(vals, g, grow = level < LEVELS - 1)
-                        val r2 = r * 2; val g2 = r2 + 1
-                        val fine = upsample(vals, g)
-                        val mask = BooleanArray(g2 * g2 * g2)
-                        for (i in 0 until g2) for (j in 0 until g2) for (k in 0 until g2)
-                            if (near[((i / 2) * g + j / 2) * g + k / 2]) mask[(i * g2 + j) * g2 + k] = true
-                        val grown = dilate(mask, g2)
-                        val idx = IntArray(grown.count { it }).also { a -> var n = 0; for (q in grown.indices) if (grown[q]) a[n++] = q }
-                        counts += idx.size
-                        if (level == LEVELS - 1) total = done + idx.size
-                        query(r2, idx, idx.size, fine)
-                        vals = fine; r = r2; g = g2
-                    }
-                    CrashLog.log("${tag} field: query points per level ${counts}, ${chunks} chunks: NPU %.1fs, ".format(runNs / 1e9) +
-                        "embedding %.1fs (waited %.1fs)".format(embedNs / 1e9, waitNs / 1e9))
+                    // Coarse-to-fine (FieldSampler.SG): a 65³ lattice, then only boxes near the surface,
+                    // with a cap on the points, so FIELD takes about the same time on every run.
+                    val res = COARSE shl LEVELS
+                    val g = res + 1
+                    val field = FloatArray(g * g * g)
+                    val params = FieldSampler.SG.copy(stride = 1 shl LEVELS, fill = c.chunk)
+                    total = SG_POINTS_ESTIMATE
+                    val stats = FieldSampler.sample(field, g, params) { idx, count -> query(res, idx, count, field) }
+                    CrashLog.log("${tag} field: ${stats} (%.1f%% of the grid's ${field.size}, budget ${params.budget}), ".format(100.0 * stats.points / field.size) +
+                        "${chunks} chunks: NPU %.1fs, embedding %.1fs (waited %.1fs)".format(runNs / 1e9, embedNs / 1e9, waitNs / 1e9))
                     // Outer layer counts as outside, so the surface is always closed.
                     for (i in 0 until g) for (j in 0 until g) for (k in 0 until g)
                         if (i == 0 || j == 0 || k == 0 || i == g - 1 || j == g - 1 || k == g - 1) {
                             val q = (i * g + j) * g + k
-                            if (vals[q] > 0f) vals[q] = -1e-3f
+                            if (field[q] > 0f) field[q] = -1e-3f
                         }
-                    return vals
+                    return field
                 } finally {
                     embedder.shutdown()
                 }
             }
         }
-    }
-
-    /** Points whose value is small or whose sign differs from a neighbour, grown by one if [grow]. */
-    private fun nearSurface(v: FloatArray, g: Int, grow: Boolean = true): BooleanArray {
-        val near = BooleanArray(v.size)
-        for (i in 0 until g) for (j in 0 until g) for (k in 0 until g) {
-            val q = (i * g + j) * g + k
-            val s = v[q] > 0f
-            near[q] = abs(v[q]) < 0.95f ||
-                (i > 0 && (v[q - g * g] > 0f) != s) || (i < g - 1 && (v[q + g * g] > 0f) != s) ||
-                (j > 0 && (v[q - g] > 0f) != s) || (j < g - 1 && (v[q + g] > 0f) != s) ||
-                (k > 0 && (v[q - 1] > 0f) != s) || (k < g - 1 && (v[q + 1] > 0f) != s)
-        }
-        return if (grow) dilate(near, g) else near
-    }
-
-    /** 6-neighbour dilation by one. */
-    private fun dilate(m: BooleanArray, g: Int): BooleanArray {
-        val out = m.copyOf()
-        for (i in 0 until g) for (j in 0 until g) for (k in 0 until g) {
-            val q = (i * g + j) * g + k
-            if (!m[q]) continue
-            if (i > 0) out[q - g * g] = true; if (i < g - 1) out[q + g * g] = true
-            if (j > 0) out[q - g] = true; if (j < g - 1) out[q + g] = true
-            if (k > 0) out[q - 1] = true; if (k < g - 1) out[q + 1] = true
-        }
-        return out
-    }
-
-    /** Trilinear 2x upsampling of a g³ grid to (2g-1)³, corners aligned. */
-    private fun upsample(v: FloatArray, g: Int): FloatArray {
-        val g2 = 2 * g - 1
-        val out = FloatArray(g2 * g2 * g2)
-        for (i in 0 until g2) for (j in 0 until g2) for (k in 0 until g2) {
-            val i0 = i / 2; val j0 = j / 2; val k0 = k / 2
-            val i1 = i0 + i % 2; val j1 = j0 + j % 2; val k1 = k0 + k % 2
-            out[(i * g2 + j) * g2 + k] = 0.125f * (
-                v[(i0 * g + j0) * g + k0] + v[(i0 * g + j0) * g + k1] + v[(i0 * g + j1) * g + k0] + v[(i0 * g + j1) * g + k1] +
-                v[(i1 * g + j0) * g + k0] + v[(i1 * g + j0) * g + k1] + v[(i1 * g + j1) * g + k0] + v[(i1 * g + j1) * g + k1])
-        }
-        return out
     }
 
     override fun close() {}
