@@ -40,4 +40,7 @@ jobs:
         run: |
           for f in android/app/build/test-results/testGithubReleaseUnitTest/*.xml; do
             [ -f "$f" ] && grep -o '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$f"
+            [ -f "$f" ] && grep -o '<failure message="[^"]*"' "$f" | head -5
           done || true
+          # What the mesh simplification tests measured (sizes, errors, timings).
+          grep -h -E "^(Simplify|Sphere|Fallback|Edge length)" android/app/build/test-results/testGithubReleaseUnitTest/TEST-com.triposr.mobile.MeshSimplifyTest.xml || true

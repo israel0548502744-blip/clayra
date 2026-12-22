@@ -43,6 +43,16 @@ class MeshSimplifyTest {
         return worst
     }
 
+    private fun meanRadiusError(m: Mesh): Double {
+        var sum = 0.0
+        for (v in 0 until m.vertexCount) {
+            val r = sqrt(m.positions[v * 3] * m.positions[v * 3] + m.positions[v * 3 + 1] * m.positions[v * 3 + 1] +
+                m.positions[v * 3 + 2] * m.positions[v * 3 + 2])
+            sum += abs(r - 0.6f)
+        }
+        return sum / m.vertexCount
+    }
+
     /** Every edge shared by exactly two triangles. */
     private fun closed(m: Mesh): Boolean {
         val count = HashMap<Long, Int>()
@@ -70,6 +80,7 @@ class MeshSimplifyTest {
         NativeMesh.forceAvailable(false)
         val src = sphere()
         val out = MeshSimplify.toTriangles(src, src.triangleCount / 4)
+        println("Fallback: ${src.triangleCount} -> ${out.triangleCount} (asked ${src.triangleCount / 4})")
         assertTrue("fewer triangles (${src.triangleCount} -> ${out.triangleCount})", out.triangleCount < src.triangleCount / 2)
         assertEquals(out.positions.size, out.colors.size)
         assertEquals("size kept", 42f, out.sizeMm)
@@ -87,7 +98,9 @@ class MeshSimplifyTest {
         assumeTrue("native library not built for this JVM", NativeMesh.available)
         val src = sphere()
         val target = 4000
+        val t0 = System.nanoTime()
         val out = MeshSimplify.toTriangles(src, target)
+        println("Simplify ${src.triangleCount} -> ${out.triangleCount} tris in %.3f s (native, CI host)".format((System.nanoTime() - t0) / 1e9))
         assertTrue("at most the target, close to it (${out.triangleCount})", out.triangleCount in target * 9 / 10..target)
         assertTrue("closed", closed(out))
         assertTrue("on the sphere (off by ${radiusError(out)}, source ${radiusError(src)})", radiusError(out) < radiusError(src) + 0.005f)
@@ -102,10 +115,13 @@ class MeshSimplifyTest {
     @Test fun nativeBeatsClusteringOnShape() {
         assumeTrue("native library not built for this JVM", NativeMesh.available)
         val src = sphere()
-        val q = MeshSimplify.toTriangles(src, 3000)
         NativeMesh.forceAvailable(false)
         val c = MeshSimplify.toTriangles(src, 3000)
-        assertTrue("QEM ${radiusError(q)} vs clustering ${radiusError(c)}", radiusError(q) <= radiusError(c))
+        NativeMesh.forceAvailable(null)
+        // The same number of triangles each way: QEM stays closer to the surface on average.
+        val q = MeshSimplify.toTriangles(src, c.triangleCount)
+        println("Sphere ${src.triangleCount} -> QEM ${q.triangleCount}: mean off ${meanRadiusError(q)}; clustering ${c.triangleCount}: ${meanRadiusError(c)}")
+        assertTrue("QEM ${meanRadiusError(q)} vs clustering ${meanRadiusError(c)}", meanRadiusError(q) <= meanRadiusError(c))
     }
 
     @Test fun evenModeGivesEvenTriangles() {
@@ -118,6 +134,19 @@ class MeshSimplifyTest {
         println("Edge length spread: even ${edgeLengthSpread(even)}, plain ${edgeLengthSpread(plain)}")
         assertTrue("edge spread even ${edgeLengthSpread(even)} vs plain ${edgeLengthSpread(plain)}",
             edgeLengthSpread(even) <= edgeLengthSpread(plain) * 1.15)
+    }
+
+    @Test fun nativeOnADenseModel() {
+        assumeTrue("native library not built for this JVM", NativeMesh.available)
+        val src = sphere(res = 200)
+        for (target in listOf(150_000, 50_000, 20_000)) {
+            if (target >= src.triangleCount) continue
+            val t0 = System.nanoTime()
+            val out = MeshSimplify.toTriangles(src, target)
+            println("Simplify ${src.triangleCount} -> ${out.triangleCount} tris in %.3f s (native, CI host)".format((System.nanoTime() - t0) / 1e9))
+            assertTrue("${out.triangleCount} for ${target}", out.triangleCount in target * 9 / 10..target)
+            assertTrue("closed", closed(out))
+        }
     }
 
     @Test fun nativeRejectsBadInput() {
@@ -172,6 +201,10 @@ class MeshSimplifyTest {
         assertEquals(0.75f, MeshSimplify.fallbackReduction(400_000, 100_000), 1e-6f)
         assertEquals(0.95f, MeshSimplify.fallbackReduction(1_000_000, 1_000), 1e-6f)
         assertEquals(0f, MeshSimplify.fallbackReduction(1_000, 5_000), 1e-6f)
+        // Asked for 25%, kept 50%: the next try keeps half as much.
+        assertEquals(0.875f, MeshSimplify.nextReduction(0.75f, 200_000, 100_000), 1e-6f)
+        assertEquals(0.95f, MeshSimplify.nextReduction(0.9f, 1_000_000, 10_000), 1e-6f)
+        assertEquals(0.5f, MeshSimplify.nextReduction(0.5f, 0, 10), 1e-6f)
         assertFalse(MeshSimplify.useNative(nativeAvailable = false))
     }
 
@@ -187,5 +220,14 @@ class MeshSimplifyTest {
         assertEquals("850 KB", ExportSize.format(850_000))
         assertEquals("1 KB", ExportSize.format(12))
         assertEquals("12.4 MB", ExportSize.format(12_400_000))
+    }
+
+    @Test fun exportLineShowsCountAndSize() {
+        val m = sphere(res = 24)
+        val line = com.triposr.mobile.ui.exportDetailLine(m, ExportFormat.STL)
+        assertTrue(line, line.startsWith(com.triposr.mobile.ui.triangleText(m.triangleCount) + " משולשים"))
+        assertTrue(line, line.contains("STL") && line.contains("KB"))
+        assertEquals("מפשט…", com.triposr.mobile.ui.exportDetailLine(null, ExportFormat.GLB))
+        assertEquals("1,234,567", com.triposr.mobile.ui.triangleText(1_234_567))
     }
 }

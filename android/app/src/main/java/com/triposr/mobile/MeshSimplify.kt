@@ -81,7 +81,7 @@ object MeshSimplify {
         val err = FloatArray(1)
         val out = (if (useNative()) runCatching { native(mesh, goal, mode, prune, err) }
             .onFailure { CrashLog.log("Native simplify failed, using the Kotlin simplifier: ${it}") }.getOrNull() else null)
-            ?: MeshTools.cluster(mesh, fallbackReduction(from, goal)).also { how = "kotlin fallback" }
+            ?: cluster(mesh, goal).also { how = "kotlin fallback" }
         out.sizeMm = mesh.sizeMm
         out.plan = mesh.plan
         CrashLog.log("Simplify %s -> %s tris in %.2f s (%s%s%s)".format(
@@ -90,6 +90,26 @@ object MeshSimplify {
             if (how == "native") ", error %.3f%%".format(err[0] * 100) else ""))
         return out
     }
+
+    /**
+     * The clustering fallback aimed at [goal] triangles: its grid guess misses on rounded shapes (a
+     * sphere kept about half its triangles when asked for a quarter), so the reduction is corrected
+     * from what each try gave, up to three tries.
+     */
+    private fun cluster(mesh: Mesh, goal: Int): Mesh {
+        var r = fallbackReduction(mesh.triangleCount, goal)
+        var out = MeshTools.cluster(mesh, r)
+        repeat(2) {
+            if (out.triangleCount <= goal * 13 / 10 || r >= 0.95f) return out
+            r = nextReduction(r, out.triangleCount, goal)
+            out = MeshTools.cluster(mesh, r)
+        }
+        return out
+    }
+
+    /** The next clustering reduction after [reduction] gave [got] triangles instead of [goal]: keep goal/got as much. */
+    fun nextReduction(reduction: Float, got: Int, goal: Int): Float =
+        if (got <= 0) reduction else (1f - (1f - reduction) * goal / got).coerceIn(reduction, 0.95f)
 
     private fun kilo(n: Int) = if (n >= 10_000) "${n / 1000}K" else n.toString()
 

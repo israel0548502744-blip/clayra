@@ -972,5 +972,15 @@
 "ראשית": "Main",
 "שמור את זו": "Keep this one",
 "שמור והשאר את כולן": "Keep, and keep all the others",
-"שמור ומחק את האחרות": "Keep, and delete the others"
+"שמור ומחק את האחרות": "Keep, and delete the others",
+"מקסימום": "Maximum",
+"מפשט…": "Simplifying…",
+"{0} משולשים": "{0} triangles",
+"{0} משולשים · קובץ {1} בערך {2}": "{0} triangles · {1} file about {2}",
+"כמות משולשים": "Triangle count",
+"בקובץ המופשט אין את הטקסטורה החדה: נשאר צבע לכל קודקוד": "The simplified file has no sharp texture: colors stay per vertex",
+"המודל בפרויקט נשאר מלא; רק הקובץ המיוצא קל יותר": "The project keeps the full model; only the exported file is lighter",
+"מפשט את המודל לייצוא, עוד רגע…": "Simplifying the model for export, one moment…",
+"רשת אחידה לעריכה": "Even mesh for editing",
+"הרשת אחידה עכשיו: {0} משולשים. לחץ \"שמור שינויים בפרויקט\" כדי לשמור.": "The mesh is even now: {0} triangles. Tap \"Save changes to the project\" to keep it."
 }
