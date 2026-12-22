@@ -63,6 +63,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -479,6 +480,9 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
     val tapAvailable = rememberModelStatus(Extras.TAP.pack) is ModelStore.Status.Ready
     val image = AppState.input
     val preview = AppState.preview?.takeIf { it.source === image }
+    // Picture and model chosen: the model's first graph opens ahead (closed again if the screen is left unused).
+    LaunchedEffect(preview, generator) { AppState.preload(generator) }
+    DisposableEffect(Unit) { onDispose { AppState.cancelPreload() } }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("תמונה לתלת־ממד"), onBack = { AppState.back() })

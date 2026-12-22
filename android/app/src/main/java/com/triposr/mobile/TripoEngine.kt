@@ -9,6 +9,7 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.ln
 
@@ -78,6 +79,8 @@ class TriplaneConfig(
      * foreground_ratio 1.3 the other way round (the box is 1.3 times the object), so 1 / 1.3.
      */
     val objectShare: Float = 0.85f,
+    /** The engine id of the model (Generator.id): whose graphs these are, for the warm pool and the encoder cache. */
+    val modelId: String = "triposr",
 ) {
     /**
      * SPAR3D's point diffusion (spar3d_config.json "point_diffusion", convert/export_spar3d.py run_pdiff_numpy):
@@ -214,6 +217,7 @@ class TriplaneConfig(
                     }
                 },
                 npuChip = chip,
+                modelId = g.id,
             )
         }
     }
@@ -309,6 +313,41 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         cpuSession(f).also { segmenter = it }
     }
 
+    private val poolUsers = setOf(cfg.modelId)
+
+    /** An NPU graph of this model through the warm pool ([NpuPool]). */
+    private fun lease(ctxModel: File) = NpuPool.lease(context, ctxModel, poolUsers, cfg.modelId) { npuSession(ctxModel) }
+
+    /**
+     * The [EncoderCache] key of [image] (CHW, as fed to the chain): the picture and every graph and
+     * constant the encoder chain reads, the point diffusion's too (SPAR3D: its seed is fixed, so the
+     * cloud is part of the picture's output). Null for a single-graph encoder (TripoSR, any processor).
+     */
+    fun encoderCacheKey(image: FloatArray): String? {
+        val chip = cfg.npuChip ?: return null
+        if (cfg.encoderParts.isEmpty()) return null
+        val stems = cfg.pointDiffusion?.let { p -> listOf(p.imagePart) + p.denoiser.map { it.file } }.orEmpty() + cfg.encoderParts.map { it.file }
+        val files = stems.map { it.removeSuffix(".onnx") }.flatMap { listOf("${it}_${chip}_ctx.onnx", "${it}_${chip}_ctx_qnn.bin") }
+            .map { ModelStore.file(context, it) } + cfg.constants.map { ModelStore.file(context, it.file) }
+        val extra = cfg.pointDiffusion?.let { "point diffusion seed 0, ${it.timesteps.size} steps, guidance ${it.guidance}" } ?: ""
+        return EncoderCacheKey.of("triplane:${cfg.modelId}", files.map(EncoderCacheKey::fingerprint), image,
+            longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong()), extra)
+    }
+
+    /** The first graph a run opens (point diffusion's image part, else the chain's first part), to open it ahead. */
+    fun firstEncoderGraph(): File? {
+        val chip = cfg.npuChip ?: return null
+        val stem = (cfg.pointDiffusion?.imagePart ?: cfg.encoderParts.firstOrNull()?.file ?: return null).removeSuffix(".onnx")
+        return ModelStore.file(context, "${stem}_${chip}_ctx.onnx")
+    }
+
+    /** Opens [firstEncoderGraph] ahead into the pool (create screen), unless [image] is cached or RAM is short. */
+    fun preload(image: FloatArray, running: Boolean): Boolean {
+        val f = firstEncoderGraph()?.takeIf { it.exists() } ?: return false
+        val key = encoderCacheKey(image)
+        return NpuPool.preload(context, f, poolUsers, cfg.modelId, running, key != null && EncoderCache.has(context, key)) { npuSession(f) }
+    }
+
     /** A tensor of the encoder chain: values and shape. */
     private class Tens(val data: FloatArray, val shape: LongArray)
 
@@ -326,8 +365,10 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         val used = cfg.encoderParts.flatMap { it.inputs }.toSet()
         for (c in cfg.constants.filter { it.name in used }) m[c.name] = Tens(readConstant(c), c.shape)
         for (p in cfg.encoderParts) {
+            // Kept open between runs when RAM allows (NpuPool): a second picture skips the ~0.65 s open per part.
+            val lease = lease(ModelStore.file(context, "${p.stem}_${chip}_ctx.onnx"))
             val t0 = System.nanoTime()
-            npuSession(ModelStore.file(context, "${p.stem}_${chip}_ctx.onnx")).use { s ->
+            lease.useSession { s ->
                 val slices = if (p.sliceInput == null) 1 else p.sliceCount
                 val src = p.sliceInput?.let { m[it] }
                 // A block that rewrites the input it is sliced along (the triplane, 108 MB): each slice is read
@@ -371,7 +412,7 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
                 }
                 if (!inPlace) for ((name, list) in got) m[name] = if (list.size == 1) list[0] else join(list, p.sliceAxis)
             }
-            CrashLog.log("Encoder part ${p.file} in %.2fs".format((System.nanoTime() - t0) / 1e9))
+            CrashLog.log("Encoder part ${p.stem}: ${lease.openLabel()} run %.2fs".format(Locale.US, (System.nanoTime() - t0) / 1e9))
         }
         return (m["scene_codes"] ?: throw IllegalStateException("encoder chain made no scene_codes")).data
     }
@@ -424,7 +465,9 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         val chip = cfg.npuChip ?: throw IllegalStateException(tr("המודל הזה רץ רק על ה-NPU"))
         fun graph(stem: String) = ModelStore.file(context, "${stem.removeSuffix(".onnx")}_${chip}_ctx.onnx")
         val t0 = System.nanoTime()
-        val cond = npuSession(graph(p.imagePart)).use { s ->
+        val imageLease = lease(graph(p.imagePart))
+        val tRun = System.nanoTime()
+        val cond = imageLease.useSession { s ->
             OnnxTensor.createTensor(env, FloatBuffer.wrap(image), longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong())).use { t ->
                 s.run(mapOf("image" to t)).use { r ->
                     val fb = (r.get(p.imageOutput).orElseThrow { IllegalStateException("no ${p.imageOutput}") } as OnnxTensor).floatBuffer
@@ -432,16 +475,20 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
                 }
             }
         }
-        CrashLog.log("Point diffusion: image part in %.2fs".format((System.nanoTime() - t0) / 1e9))
+        CrashLog.log("Point diffusion: ${p.imagePart.removeSuffix(".onnx")}: ${imageLease.openLabel()} run %.2fs".format(Locale.US, (System.nanoTime() - tRun) / 1e9))
         val n = p.points * p.dim
         val condShape = longArrayOf(1, p.condTokens.toLong(), p.width.toLong())
         val rnd = java.util.Random(seed)
         // x is [1, dim, points] (channel-major), kept in double as the reference does.
         val x = DoubleArray(n) { rnd.nextGaussian() }
         var x0 = DoubleArray(n)
-        val sessions = ArrayList<OrtSession>()
+        val leases = ArrayList<NpuPool.Lease>()
+        var ok = false
         try {
-            for (d in p.denoiser) sessions += npuSession(graph(d.file))
+            for (d in p.denoiser) leases += lease(graph(d.file)).also {
+                CrashLog.log("Point diffusion: ${d.stem}: ${it.openLabel()}")
+            }
+            val sessions = leases.map { it.session }
             OnnxTensor.createTensor(env, FloatBuffer.wrap(cond), condShape).use { condT ->
                 OnnxTensor.createTensor(env, FloatBuffer.wrap(readConstant(p.uncond)), condShape).use { uncondT ->
                     val half = p.width / 2
@@ -478,8 +525,10 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
                     }
                 }
             }
+            ok = true
         } finally {
-            sessions.forEach { it.close() }
+            // Back to the pool after a good run; closed after a failure.
+            leases.forEach { if (ok) it.close() else it.discard() }
         }
         // (x0 − bias) / scale per channel, turned to [points, dim]; xyz centred on its box, longest side 1.
         val pc = FloatArray(n)
@@ -612,9 +661,16 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
             return r
         }
 
-        // SPAR3D: the point cloud of the whole object first (DENOISE), then the chain reads it.
-        val cloud = cfg.pointDiffusion?.let { timed(Stage.DENOISE) { pointCloud(image, 0L, { f -> progress(Stage.DENOISE, f) }, cancelled) } }
-        val sceneCodes = timed(Stage.ENCODE) { encode(image, cloud) }
+        // The same picture again (other grid, texture, smoothing): the encoder's output from the cache (EncoderCache).
+        val cacheKey = runCatching { encoderCacheKey(image) }.onFailure { CrashLog.log("Encoder cache key: ${it.message}") }.getOrNull()
+        val cached = cacheKey?.let { EncoderCache.get(context, it, cfg.modelId) }
+        val sceneCodes = if (cached != null) timed(Stage.ENCODE) { cached.data } else {
+            // SPAR3D: the point cloud of the whole object first (DENOISE), then the chain reads it.
+            val cloud = cfg.pointDiffusion?.let { timed(Stage.DENOISE) { pointCloud(image, 0L, { f -> progress(Stage.DENOISE, f) }, cancelled) } }
+            timed(Stage.ENCODE) { encode(image, cloud) }.also { codes ->
+                cacheKey?.let { EncoderCache.put(context, it, codes, cfg.sceneShape, cfg.modelId) }
+            }
+        }
         // One tensor for every decoder call of this run (FIELD can take a few dozen calls).
         return codesTensor(sceneCodes).use { codes ->
             val res = resolution

@@ -262,6 +262,8 @@ object CrashLog {
 class TripoApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        // Off screen or short of memory: the NPU graphs kept open between runs are closed.
+        NpuPool.onTrimMemory(level)
         // 5/10/15: the phone is short of memory while the app is in front (15 = about to kill others).
         if (level != TRIM_MEMORY_UI_HIDDEN) CrashLog.log("Android asked to free memory (level ${level}) · ${CrashLog.mem()}")
     }
@@ -282,7 +284,7 @@ class TripoApp : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) = CrashLog.log("Window opened: ${a.javaClass.simpleName}")
             override fun onActivityStarted(a: android.app.Activity) {}
-            override fun onActivityResumed(a: android.app.Activity) = CrashLog.log("App in front · ${CrashLog.mem()}")
+            override fun onActivityResumed(a: android.app.Activity) { NpuPool.onForeground(); CrashLog.log("App in front · ${CrashLog.mem()}") }
             override fun onActivityPaused(a: android.app.Activity) = CrashLog.log("App left the front (home, other app or screen off)")
             override fun onActivityStopped(a: android.app.Activity) {}
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}

@@ -93,18 +93,7 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
         val smoothIterations = Settings.smoothStrength(ctx)
         val density = cfg.densityThreshold ?: Settings.densityThreshold(ctx)
         CrashLog.log("Advanced: smooth=${smoothIterations} density=${density}")
-        // SPAR3D frames the object smaller (crop box 1.3 times the object) than the preview's 0.85.
-        val source = input.cut?.takeIf { kotlin.math.abs(cfg.objectShare - 0.85f) > 1e-3f }
-            ?.let { Preprocess.frameForeground(it, cfg.imageSize, cfg.objectShare) } ?: input.framed
-        val frame = source.let { f ->
-            if (f.width == cfg.imageSize && f.height == cfg.imageSize) f else Bitmap.createScaledBitmap(f, cfg.imageSize, cfg.imageSize, true)
-        }
-        val chw = Preprocess.toChw(frame)
-        val mean = cfg.mean; val std = cfg.std
-        if (mean != null && std != null && mean.size >= 3 && std.size >= 3) {
-            val plane = cfg.imageSize * cfg.imageSize
-            for (ch in 0 until 3) for (i in 0 until plane) chw[ch * plane + i] = (chw[ch * plane + i] - mean[ch]) / std[ch]
-        }
+        val chw = encoderInput(cfg, input)
         val out = eng.reconstruct(chw, job.quality.resolution, job.smooth, textureSize,
             smoothIterations, density, checkField = cfg.sampler != null && Settings.checkField(ctx),
             progress = { s, p -> job.stage(s, p, s.label) },
@@ -117,9 +106,28 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
         own?.close()
         own = null
     }
+
+    companion object {
+        /** The picture as the encoder reads it: framed for the model, at its input size, CHW, normalised. */
+        fun encoderInput(cfg: TriplaneConfig, input: Preview): FloatArray {
+            // SPAR3D frames the object smaller (crop box 1.3 times the object) than the preview's 0.85.
+            val source = input.cut?.takeIf { kotlin.math.abs(cfg.objectShare - 0.85f) > 1e-3f }
+                ?.let { Preprocess.frameForeground(it, cfg.imageSize, cfg.objectShare) } ?: input.framed
+            val frame = source.let { f ->
+                if (f.width == cfg.imageSize && f.height == cfg.imageSize) f else Bitmap.createScaledBitmap(f, cfg.imageSize, cfg.imageSize, true)
+            }
+            val chw = Preprocess.toChw(frame)
+            val mean = cfg.mean; val std = cfg.std
+            if (mean != null && std != null && mean.size >= 3 && std.size >= 3) {
+                val plane = cfg.imageSize * cfg.imageSize
+                for (ch in 0 until 3) for (i in 0 until plane) chw[ch * plane + i] = (chw[ch * plane + i] - mean[ch]) / std[ch]
+            }
+            return chw
+        }
+    }
 }
 
-/** TripoSG and models built the same way (Hunyuan3D-2mini), on the NPU. Opens its graphs per run. */
+/** TripoSG and models built the same way (Hunyuan3D-2mini), on the NPU. Its graphs stay open between runs while RAM allows (NpuPool). */
 class DiffusionModel(private val ctx: Context, override val model: Generator) : ModelEngine {
     override suspend fun load(job: EngineJob) {
         // TripoSG is only offered once installed (Settings.generator); the others say what is missing.
@@ -182,6 +190,27 @@ object Engines {
         val old = prefs(ctx).getString("runs", "").orEmpty().lines().filter { it.isNotBlank() }
         prefs(ctx).edit().putString("runs", (old + line).takeLast(RUNS).joinToString("\n")).apply()
         return line
+    }
+
+    /**
+     * Create screen, with a picture and a model chosen (lab app's NPU models): opens the model's first
+     * encoder graph ahead into the warm pool (NpuPool.preload), unless the picture's encoder output is
+     * already cached (EncoderCache) or RAM is short. A run then finds it open.
+     */
+    fun preload(ctx: Context, g: Generator, input: Preview, running: Boolean) {
+        if (!BuildConfig.LAB || !g.ready(ctx) || g.unavailableReason(ctx) != null) return
+        when (g.family) {
+            Family.TRIPLANE -> {
+                val cfg = TriplaneConfig.read(ctx, g)
+                if (cfg.npuChip == null) return
+                // No sessions: only the config, used to find the graph and the cache key.
+                TripoEngine(ctx, cfg).preload(TriplaneModel.encoderInput(cfg, input), running)
+            }
+            Family.DIFFUSION -> {
+                val cut = input.cut ?: return
+                SgEngine(ctx, g).use { it.preload(cut, running) }
+            }
+        }
     }
 
     /** The last generations, oldest first. */

@@ -669,6 +669,8 @@ object ModelStore {
 
     fun delete(ctx: Context, pack: Pack = MAIN) {
         cancel(ctx, pack)
+        // Saved encoder outputs of the deleted graphs are useless now.
+        EncoderCache.clear(ctx)
         // A shared file stays while a sibling pack that is installed still uses it.
         pack.files().filter { keepers(ctx, pack, it).isEmpty() }.forEach { file(ctx, pack, it).delete() }
         if (pack === MAIN) ctx.filesDir.listFiles { f -> f.name.endsWith("_qnn_ctx.onnx") }?.forEach { it.delete() }

@@ -290,6 +290,8 @@ object AppState {
     /** The engine that runs [g] (see Engines.kt). */
     @Synchronized
     private fun modelEngine(g: Generator): ModelEngine {
+        // Graphs another model kept open (NpuPool) go first: the SF3D-after-Turbo memory crash.
+        NpuPool.closeOthers(g)
         if (g == Generator.TRIPOSR) return Engines.create(app, g) { engine() }
         // One model in memory at a time: a diffusion model needs the room the open triplane model holds.
         if (g.family != Family.TRIPLANE) { closeOtherEngine(); return Engines.create(app, g) { engine() } }
@@ -377,10 +379,12 @@ object AppState {
         // being killed halfway, and lowers the detail level only when the finer grid can't fit the heap.
         var quality = requested
         var note: String? = null
+        // Another model's graphs kept open (NpuPool) are closed before the memory check; this model's count as free.
+        NpuPool.closeOthers(generator)
         if (BuildConfig.LAB) DeviceReader.spec(generator)?.let { spec ->
             val prof = DeviceReader.profile(app, gc = true)
             val i = prof.info
-            val check = prof.startCheck(spec, requested.resolution, i.availRamMb, i.heapUsedMb, i.freeStorageMb,
+            val check = prof.startCheck(spec, requested.resolution, i.availRamMb + NpuPool.pooledMb(), i.heapUsedMb, i.freeStorageMb,
                 DeviceReader.largestGraphMb(app, generator))
             CrashLog.log("Start check ${generator.id}: ok=${check.ok} grid=${check.grid} ${check.notes.joinToString()} ${check.message ?: ""}")
             if (!check.ok) return check.message ?: tr("אי אפשר להתחיל עכשיו")
@@ -452,7 +456,7 @@ object AppState {
                     Engines.record(app, generator, job?.backend, mapOf(Stage.LOAD.name to loadSeconds, Stage.SEGMENT.name to segSeconds),
                         (System.nanoTime() - jobStart) / 1e9, 0, "", error = e.message ?: e.javaClass.simpleName)
                 }
-                if (e is OutOfMemoryError) { engine?.close(); engine = null; closeOtherEngine() }
+                if (e is OutOfMemoryError) { engine?.close(); engine = null; closeOtherEngine(); NpuPool.closeAll("out of memory") }
             } finally {
                 prefs().edit().remove("active_backend").commit()
                 ProcessingService.finished(app)
@@ -517,10 +521,29 @@ object AppState {
         engine?.close()
         engine = null
         closeOtherEngine()
+        NpuPool.closeAll("model files changing")
     }
 
     fun cancel() {
         cancelRequested = true
+    }
+
+    private var preloadJob: Job? = null
+
+    /** Create screen: opens [g]'s first encoder graph ahead while the user decides (Engines.preload). */
+    fun preload(g: Generator) {
+        val pv = preview ?: return
+        if (!::app.isInitialized || isRunning) return
+        preloadJob?.cancel()
+        preloadJob = scope.launch(Dispatchers.IO) {
+            runCatching { Engines.preload(app, g, pv, isRunning) }.onFailure { CrashLog.log("Opening ahead failed: ${it.message}") }
+        }
+    }
+
+    /** The create screen was left: what was opened ahead and not used is closed (not when a run took over). */
+    fun cancelPreload() {
+        preloadJob?.cancel()
+        if (!isRunning) NpuPool.dropPreloaded()
     }
 
     val isRunning get() = runningJob?.isActive == true

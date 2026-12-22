@@ -213,6 +213,45 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         }
     }
 
+    private fun graphFile(graph: String) = ModelStore.file(context, model.pack, "${graph}_${chip}_ctx.onnx")
+
+    /** The models that run [fileName]: this one, and for a shared file (hn_dino*) the packs that share it. */
+    private fun usersOf(fileName: String): Set<String> = setOf(model.id) +
+        (if (model.pack.shared(fileName)) Generator.entries.filter { it.pack in model.pack.sharesWith() }.map { it.id } else emptyList())
+
+    /** [graph] through the warm pool ([NpuPool]): kept open between runs while RAM allows. */
+    private fun lease(graph: String, wantFreeMb: Long? = null): NpuPool.Lease {
+        val f = graphFile(graph)
+        if (!f.exists()) throw IllegalStateException(tr("חבילת {0} לא הורדה ({1})", tag, f.name))
+        return NpuPool.lease(context, f, usersOf(f.name), tag, wantFreeMb) { open(graph) }
+    }
+
+    /**
+     * The [EncoderCache] key of the prepared picture [input]: the DINO graphs' files and the exact input.
+     * Hunyuan and Turbo run the same hn_dino files, so they share an entry when their inputs match.
+     */
+    fun encoderCacheKey(input: FloatArray): String =
+        EncoderCacheKey.of("dino", dinoGraphs.flatMap { listOf(graphFile(it), ModelStore.file(context, model.pack, "${it}_${chip}_ctx_qnn.bin")) }
+            .map(EncoderCacheKey::fingerprint), input, longArrayOf(1, 3, config.crop.toLong(), config.crop.toLong()))
+
+    /** Opens the first DINO graph ahead into the pool (create screen), unless [cut] is cached or RAM is short. */
+    fun preload(cut: Bitmap, running: Boolean): Boolean {
+        val first = dinoGraphs.first()
+        val f = graphFile(first).takeIf { it.exists() } ?: return false
+        val cached = EncoderCache.has(context, encoderCacheKey(prepare(cut)))
+        return NpuPool.preload(context, f, usersOf(f.name), tag, running, cached) { open(first) }
+    }
+
+    /** Per DiT part: opens, seconds opening, seconds running, calls (for the log after denoising). */
+    private val ditOpens by lazy { IntArray(nParts) }
+    private val ditOpenS by lazy { DoubleArray(nParts) }
+    private val ditRunNs by lazy { LongArray(nParts) }
+    private val ditCalls by lazy { IntArray(nParts) }
+
+    private fun logDitParts() = CrashLog.log("${tag} DiT parts: " + (0 until nParts).joinToString("; ") { i ->
+        "dit${i} open ${ditOpens[i]}x %.2fs run %.2fs (%d calls)".format(java.util.Locale.US, ditOpenS[i], ditRunNs[i] / 1e9, ditCalls[i])
+    })
+
     /**
      * Diagnostic: opens the NPU graphs one after another and keeps them open, to find how many
      * fit at once, then retries a failed one alone. Each line goes to the report.
@@ -222,6 +261,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         fun freeMb() = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem shr 20
         val lines = ArrayList<String>()
         fun line(t: String) { lines += t; CrashLog.log("${tag} load test: ${t}") }
+        NpuPool.closeAll("load test")
         line("free RAM ${freeMb()} MB")
         val open = ArrayList<OrtSession>()
         var failed: String? = null
@@ -353,9 +393,14 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         val cond = timed(Stage.ENCODE) {
             // One graph (TripoSG) or a chain of parts (Hunyuan: "image" -> "hidden" -> "hidden_in" ... -> "cond").
             var x = prepare(cut)
+            // The same picture again (another seed, step count, sharpness): DINO's output from the cache.
+            val key = runCatching { encoderCacheKey(x) }.onFailure { CrashLog.log("${tag}: encoder cache key: ${it.message}") }.getOrNull()
+            key?.let { EncoderCache.get(context, it, tag) }?.let { hit -> progress(Stage.ENCODE, 1f); return@timed hit.data }
             var shape = longArrayOf(1, 3, c.crop.toLong(), c.crop.toLong())
             for ((k, name) in dinoGraphs.withIndex()) {
-                open(name).use { s ->
+                val lease = lease(name)
+                val t1 = System.nanoTime()
+                lease.useSession { s ->
                     tensor(x, *shape).use { t ->
                         s.run(mapOf((if (k == 0) "image" else "hidden_in") to t)).use { r ->
                             val o = r.get(0) as OnnxTensor
@@ -364,8 +409,10 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                         }
                     }
                 }
+                CrashLog.log("${tag} ${name}: ${lease.openLabel()} run %.2fs".format(java.util.Locale.US, (System.nanoTime() - t1) / 1e9))
                 progress(Stage.ENCODE, (k + 1f) / dinoGraphs.size)
             }
+            key?.let { EncoderCache.put(context, it, x, shape, tag) }
             x
         }
 
@@ -415,8 +462,9 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         // Batch 2: [no image, image]. The unconditional branch sees zeros.
         val cond2 = FloatArray(2 * cond.size).also { System.arraycopy(cond, 0, it, cond.size, cond.size) }
         checkParts()
-        val sessions = ArrayList<OrtSession>()
-        try { for (i in 0 until nParts) sessions += open(g("dit${i}")) } catch (e: Throwable) { sessions.forEach { it.close() }; throw e }
+        val leases = ArrayList<NpuPool.Lease>()
+        try { for (i in 0 until nParts) leases += lease(g("dit${i}")) } catch (e: Throwable) { leases.forEach { it.discard() }; throw e }
+        val sessions = leases.map { it.session }
         try {
             tensor(cond2, 2, condTokens.toLong(), c.condDim.toLong()).use { condT ->
                 val both = FloatArray(2 * n)
@@ -439,7 +487,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                 }
             }
         } finally {
-            sessions.forEach { it.close() }
+            leases.forEach { it.close() }
         }
         return lat
     }
@@ -459,18 +507,22 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         val condTokens = (cond.size / c.condDim).toLong()
         checkParts()
         val parts = nParts
-        val cached = arrayOfNulls<OrtSession>(parts)
+        val cached = arrayOfNulls<NpuPool.Lease>(parts)
         var budget = parts
         var guidedSteps = 0
         /** The session for part i and whether it must be closed after use. */
         fun session(i: Int): Pair<OrtSession, Boolean> {
-            cached[i]?.let { return it to false }
-            val need = partMb(g("dit${i}"))
+            cached[i]?.let { return it.session to false }
+            // Kept open from the last run (NpuPool): no RAM needed for it.
+            val pooled = NpuPool.isOpen(graphFile(g("dit${i}")))
+            val need = if (pooled) 0L else partMb(g("dit${i}"))
+            // Graphs kept from earlier (this run's DINO, another run's parts) give way before a DiT part is left out.
+            if (!pooled) NpuPool.makeRoom(need + KEEP_FREE_MB, tag, model.id)
             // Each loaded part also takes its size in RAM, and Android kills the app when free
             // memory runs low: drop kept parts until this one fits with a margin.
             while (freeMb() - need < MIN_FREE_MB && cached.any { it != null }) {
                 val j = cached.indexOfLast { it != null }
-                cached[j]!!.close(); cached[j] = null
+                cached[j]!!.discard(); cached[j] = null
                 budget = minOf(budget, cached.count { it != null } + 1)
                 CrashLog.log("${tag}: RAM low (${freeMb()} MB free), unloaded part ${j}, keeping ${budget - 1}")
             }
@@ -478,20 +530,22 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                 val open = cached.count { it != null }
                 val roomy = freeMb() - need >= KEEP_FREE_MB
                 try {
-                    val s = open(g("dit${i}"))
+                    val l = lease(g("dit${i}"), wantFreeMb = need + MIN_FREE_MB)
+                    if (!l.reused) { ditOpens[i]++; ditOpenS[i] += l.openSeconds }
+                    val s = l.session
                     // Keep it if there is room, leaving one slot for the parts loaded per step.
                     val keep = roomy && (open < budget - 1 || (budget == parts && open < budget))
                     if (!keep && budget > open + 1) {
                         budget = open + 1
                         CrashLog.log("${tag}: keeping ${open} parts loaded (${freeMb()} MB RAM free), the rest per step")
                     }
-                    return if (keep) { cached[i] = s; s to false } else s to true
+                    return if (keep) { cached[i] = l; s to false } else s to true
                 } catch (e: Throwable) {
                     if (open == 0) throw e
                     budget = open
                     CrashLog.log("${tag}: NPU full with ${open} parts loaded, keeping ${budget - 1}")
                     for (j in cached.indices.reversed()) if (cached[j] != null && cached.count { it != null } > budget - 1) {
-                        cached[j]!!.close(); cached[j] = null
+                        cached[j]!!.discard(); cached[j] = null
                     }
                 }
             }
@@ -530,8 +584,10 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                 }
             }
         } finally {
+            // The kept parts go back to the pool: the next run (another seed, the variants) finds them open.
             cached.forEach { it?.close() }
         }
+        logDitParts()
         CrashLog.log("${tag}: guidance on ${guidedSteps} of ${c.calls(steps)} denoiser steps")
         return lat
     }
@@ -557,7 +613,9 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                             "hidden_in" -> hidden[b] ?: throw IllegalStateException("no hidden state for part ${i}")
                             else -> named[b][name] ?: extra[name] ?: throw IllegalStateException("missing ${name} for part ${i}")
                         }
+                        val tr0 = System.nanoTime()
                         val r = sess.run(feeds)
+                        ditRunNs[i] += System.nanoTime() - tr0; ditCalls[i]++
                         if (i == nParts - 1) { out[b] = r.use { it.floats() }; continue }
                         // Outputs are ORT-owned CPU buffers, independent of the session, so they stay
                         // valid after a per-step part is closed (copying them ran out of Java heap).
@@ -615,10 +673,15 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
     private fun field(latents: FloatArray, progress: (Stage, Float) -> Unit, cancelled: () -> Boolean): FloatArray {
         val c = config
         val scaled = if (c.latentScale == 1f) latents else FloatArray(latents.size) { latents[it] / c.latentScale }
-        val kv = open(g("vae_kv")).use { s ->
+        val kvLease = lease(g("vae_kv"))
+        val tKv = System.nanoTime()
+        val kv = kvLease.useSession { s ->
             tensor(scaled, 1, c.tokens.toLong(), c.channels.toLong()).use { t -> s.run(mapOf("latents" to t)).use { it.floats() } }
         }
-        open(g("vae_query")).use { s ->
+        CrashLog.log("${tag} vae_kv: ${kvLease.openLabel()} run %.2fs".format(java.util.Locale.US, (System.nanoTime() - tKv) / 1e9))
+        val queryLease = lease(g("vae_query"))
+        CrashLog.log("${tag} vae_query: ${queryLease.openLabel()}")
+        queryLease.useSession { s ->
             tensor(kv, 1, c.tokens.toLong(), (kv.size / c.tokens).toLong()).use { kvT ->
                 val dim = 3 * (2 * c.freqs + 1)
                 // Two buffers: the next chunk's points are embedded on the CPU while the NPU runs this one.
