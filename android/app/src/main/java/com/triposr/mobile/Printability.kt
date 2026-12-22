@@ -43,7 +43,7 @@ object Printability {
     /** Walls thinner than this are flagged (two 0.4 mm nozzle perimeters plus margin). */
     const val THIN_MM = 1.0f
 
-    private class Key(val mesh: Mesh, val baseCutMm: Float)
+    private class Key(val mesh: Mesh, val baseCutMm: Float, val sizeMm: Float?)
     @Volatile private var cache: Pair<Key, PrintModel>? = null
 
     /** Forgets the last check (and the model it holds) once its screen is gone. */
@@ -53,8 +53,9 @@ object Printability {
 
     /** [prepare] for the default size, remembered for the last mesh (the result screen and exports share it). */
     fun prepared(src: Mesh, cut: Float = baseCutMm): PrintModel {
-        cache?.let { (k, pm) -> if (k.mesh === src && k.baseCutMm == cut) return pm }
-        return prepare(src, targetMm = src.sizeMm ?: TARGET_MM, baseCutMm = cut).also { cache = Key(src, cut) to it }
+        // The size is part of the key: the print wizard sets the mesh's size (its printed height).
+        cache?.let { (k, pm) -> if (k.mesh === src && k.baseCutMm == cut && k.sizeMm == src.sizeMm) return pm }
+        return prepare(src, targetMm = src.sizeMm ?: TARGET_MM, baseCutMm = cut).also { cache = Key(src, cut, src.sizeMm) to it }
     }
 
     fun prepare(src: Mesh, targetMm: Float = TARGET_MM, baseCutMm: Float = 0f): PrintModel {
@@ -692,10 +693,11 @@ object Printability {
     // ---------------------------------------------------------------- output
 
     /**
-     * Copy of the print model for the on-screen viewer (Y up, unit size) with thin walls in red,
-     * borderline in amber, the rest neutral.
+     * Copy of the print model for the on-screen viewer (Y up, unit size) with walls thinner than
+     * [wallMm] in red, under twice that in amber, the rest neutral; thicknesses times [scale] (the
+     * print wizard's size over the checked size).
      */
-    fun thicknessPreview(pm: PrintModel): Mesh {
+    fun thicknessPreview(pm: PrintModel, wallMm: Float = THIN_MM, scale: Float = 1f): Mesh {
         val m = pm.mesh; val p = m.positions; val nv = m.vertexCount
         val s = 1.6f / pm.report.sizeMm.max()
         val out = FloatArray(p.size); val nor = FloatArray(p.size)
@@ -720,8 +722,8 @@ object Printability {
             val x = t[v]
             val rgb = when {
                 !x.isFinite() -> floatArrayOf(0.6f, 0.6f, 0.65f)
-                x < THIN_MM -> floatArrayOf(0.95f, 0.25f, 0.3f)
-                x < THIN_MM * 2 -> floatArrayOf(0.98f, 0.75f, 0.2f)
+                x * scale < wallMm -> floatArrayOf(0.95f, 0.25f, 0.3f)
+                x * scale < wallMm * 2 -> floatArrayOf(0.98f, 0.75f, 0.2f)
                 else -> floatArrayOf(0.78f, 0.8f, 0.86f)
             }
             System.arraycopy(rgb, 0, col, v * 3, 3)

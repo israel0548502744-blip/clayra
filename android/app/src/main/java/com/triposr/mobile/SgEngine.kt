@@ -428,7 +428,10 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         val field = timed(Stage.FIELD) { field(latents, progress, cancelled) }
         CrashLog.log("${tag} field ${stats(field)}, inside ${"%.1f".format(field.count { it > 0 } * 100.0 / field.size)}%")
 
-        var mesh = timed(Stage.SURFACE) { SurfaceNets.extract(field, res + 1, c.bounds) }
+        var mesh = timed(Stage.SURFACE) {
+            FieldRepair.forPrint(context, field, res + 1, upAxis = 1, tag = tag)  // print mode: repair the field first
+            SurfaceNets.extract(field, res + 1, c.bounds)
+        }
         if (mesh.vertexCount == 0) throw IllegalStateException(tr("{0} לא מצא צורה. נסה תמונה אחרת.", tag))
         CrashLog.log("${tag} surface: ${mesh.vertexCount} vertices, ${mesh.triangleCount} triangles")
         var projection: MeshColor.Projection? = null

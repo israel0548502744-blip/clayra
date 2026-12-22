@@ -24,7 +24,7 @@ import com.triposr.mobile.ui.BottomNav
 import com.triposr.mobile.ui.CreateScreen
 import com.triposr.mobile.ui.DiagnosticsScreen
 import com.triposr.mobile.ui.HomeScreen
-import com.triposr.mobile.ui.PrintSection
+import com.triposr.mobile.ui.PrintWizard
 import com.triposr.mobile.ui.ProcessingScreen
 import com.triposr.mobile.ui.ProjectsScreen
 import com.triposr.mobile.ui.ResultScreen
@@ -176,8 +176,10 @@ class ScreenshotTest {
     }
 
     @Test fun print() {
-        val pm = Printability.prepare(sphere())
-        shot("12_print") { Column { PrintSection(pm, false, false, baseCut = 3f, onShowThin = {}, onExport = {}) } }
+        val m = sphere()
+        val pm = Printability.prepare(m)
+        shot("12_print") { Column { PrintWizard(m, pm, false, baseCut = 3f, onBaseCut = {}, onBusy = {}, onReplace = { _, _ -> },
+            onPreview = {}, onExport = { _, _ -> }) } }
     }
 
     @Test fun extras() = shot("13_extra") { com.triposr.mobile.ui.ExtraScreen() }

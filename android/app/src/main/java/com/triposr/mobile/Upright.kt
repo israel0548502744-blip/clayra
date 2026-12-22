@@ -19,11 +19,17 @@ object Upright {
     const val MIN_TILT_DEG = 2f
     /** The base must cover at least this share of the surface. */
     const val MIN_BASE_SHARE = 0.03f
+    /** When the photo's angle (CaptureTilt) matches the lean, a smaller base is enough to stand it up. */
+    const val PITCH_BASE_SHARE = 0.01f
 
     class Result(val down: FloatArray, val tiltDeg: Float, val baseShare: Float, val rotation: FloatArray?)
 
-    /** The flattest resting face and, when the object leans on it, the 3x3 rotation (row-major) that stands it up. */
-    fun find(p: FloatArray, idx: IntArray): Result? {
+    /**
+     * The flattest resting face and, when the object leans on it, the 3x3 rotation (row-major) that stands it up.
+     * [pitchDeg]: how far down the camera looked (null = unknown); a lean within 10 degrees of it is
+     * the photo's angle, so a base of [PITCH_BASE_SHARE] is enough.
+     */
+    fun find(p: FloatArray, idx: IntArray, pitchDeg: Float? = null): Result? {
         val nv = p.size / 3; val nt = idx.size / 3
         if (nv < 4 || nt < 4) return null
         // Triangle unit normals, areas, and the mesh's size.
@@ -90,7 +96,9 @@ object Upright {
         }
         val share = (contact(d, null) / total).toFloat()
         val tilt = (acos((-d[1]).coerceIn(-1f, 1f).toDouble()) * 180 / PI).toFloat()
-        val rot = if (share >= MIN_BASE_SHARE && tilt >= MIN_TILT_DEG && tilt <= MAX_TILT_DEG) rotationTo(d, floatArrayOf(0f, -1f, 0f)) else null
+        val matchesPhoto = pitchDeg != null && pitchDeg >= 10f && kotlin.math.abs(tilt - pitchDeg) <= 10f
+        val minShare = if (matchesPhoto) PITCH_BASE_SHARE else MIN_BASE_SHARE
+        val rot = if (share >= minShare && tilt >= MIN_TILT_DEG && tilt <= MAX_TILT_DEG) rotationTo(d, floatArrayOf(0f, -1f, 0f)) else null
         return Result(d, tilt, share, rot)
     }
 
@@ -107,10 +115,10 @@ object Upright {
     }
 
     /** [m] stood on its base when it leans (see [find]); otherwise [m] itself. Colors, UVs and texture stay. */
-    fun stand(m: Mesh): Mesh {
-        val r = runCatching { find(m.positions, m.indices) }.getOrNull()
-        CrashLog.log(if (r == null) "Upright: no base found" else "Upright: tilt %.1f deg, base %.1f%% of surface, %s".format(
-            r.tiltDeg, r.baseShare * 100, if (r.rotation != null) "stood up" else "left as is"))
+    fun stand(m: Mesh, pitchDeg: Float? = null): Mesh {
+        val r = runCatching { find(m.positions, m.indices, pitchDeg) }.getOrNull()
+        CrashLog.log(if (r == null) "Upright: no base found" else "Upright: tilt %.1f deg, base %.1f%% of surface, photo pitch %s, %s".format(
+            r.tiltDeg, r.baseShare * 100, pitchDeg?.let { "%.0f".format(it) } ?: "-", if (r.rotation != null) "stood up" else "left as is"))
         val rot = r?.rotation ?: return m
         return Mesh(apply(rot, m.positions), apply(rot, m.normals), m.colors, m.indices).withTextureOf(m)
             .also { it.sizeMm = m.sizeMm; it.plan = m.plan }

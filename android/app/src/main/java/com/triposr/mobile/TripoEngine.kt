@@ -720,7 +720,10 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
             // Treat the grid's outer layer as empty space so an object touching the bounding box
             // still gets a closed (watertight) surface instead of a hole.
             closeBoundary(field, res)
-            var mesh = timed(Stage.SURFACE) { SurfaceNets.extract(field, res, radius) }
+            var mesh = timed(Stage.SURFACE) {
+                FieldRepair.forPrint(context, field, res, upAxis = if (cfg.zUp) 2 else 1, tag = cfg.modelId)  // print mode: repair the field first
+                SurfaceNets.extract(field, res, radius)
+            }
             if (mesh.vertexCount == 0) throw IllegalStateException(tr("לא נמצא אובייקט בתמונה. נסה תמונה עם אובייקט ברור במרכז."))
             CrashLog.log("Surface: ${mesh.vertexCount} vertices, ${mesh.triangleCount} triangles, fingerprint ${fingerprint(mesh)}")
 

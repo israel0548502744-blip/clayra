@@ -568,6 +568,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 if (AppState.tapPoints.isNotEmpty()) SoftButton(tr("נקה"), Modifier.weight(0.5f)) { AppState.clearTaps() }
             }
             if (preview != null) PreviewNotes(preview, tapAvailable, tapMode, canStart, onCreate = { create() }, onTapOther = { tapMode = true })
+            CameraAngleHint(onRetake = onCamera)  // the photo looked down at the object (ui/PrintWizard.kt)
 
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable { PhotoTips.show = true }.padding(vertical = 4.dp).enter(1),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -605,6 +606,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 ToggleRow(tr("החלקת משטח"), tr("מסיר מדרגות קטנות ושומר על הצורה"), smooth) {
                     smooth = it; Settings.setSmooth(ctx, it)
                 }
+                PrintModeRow()
             }
             AdvancedOptions(smooth, generator)
             Spacer(Modifier.height(4.dp))

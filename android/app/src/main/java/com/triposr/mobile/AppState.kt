@@ -461,7 +461,7 @@ object AppState {
                 val t0 = System.nanoTime()
                 val raw = eng.generate(ej, pv)
                 // Stable Fast 3D rebuilds the object as the camera saw it, so a photo from above leans: stand it on its base.
-                val out = if (generator == Generator.SF3D || generator == Generator.SPAR3D) EngineResult(Upright.stand(raw.mesh), raw.timings, raw.backend, raw.quality) else raw
+                val out = if (generator == Generator.SF3D || generator == Generator.SPAR3D) EngineResult(Upright.stand(raw.mesh, CaptureTilt.pitchFor(image)), raw.timings, raw.backend, raw.quality) else raw
                 val seconds = (System.nanoTime() - t0) / 1e9
 
                 val timings = LinkedHashMap<String, Double>()
@@ -666,6 +666,7 @@ object AppState {
             val s = minOf(1f, 1536f / maxOf(src.width, src.height))
             val b = if (s < 1f) Bitmap.createScaledBitmap(src, (src.width * s).toInt(), (src.height * s).toInt(), true) else src
             File(dir, "source.jpg").outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            CaptureTilt.save(dir, CaptureTilt.pitchFor(src))
         }
         MeshTools.save(mesh, File(dir, "mesh.bin"))
         File(dir, "thumb.png").outputStream().use {
@@ -991,7 +992,7 @@ object AppState {
                         }
                         pv = prepared
                         val raw = eng.generate(ej, prepared)
-                        val out = if (g == Generator.SF3D || g == Generator.SPAR3D) EngineResult(Upright.stand(raw.mesh), raw.timings, raw.backend, raw.quality) else raw
+                        val out = if (g == Generator.SF3D || g == Generator.SPAR3D) EngineResult(Upright.stand(raw.mesh, CaptureTilt.pitchFor(image)), raw.timings, raw.backend, raw.quality) else raw
                         val timings = LinkedHashMap<String, Double>()
                         if (g.family == Family.TRIPLANE) timings[Stage.LOAD.name] = loadSeconds
                         timings[Stage.SEGMENT.name] = if (k == 0) segSeconds else 0.0

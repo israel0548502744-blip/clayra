@@ -127,7 +127,12 @@ class MainActivity : ComponentActivity() {
         val files = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), onImage)
         val cameraUri = remember { Actions.cameraUri(ctx) }
         val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-            if (ok) onImage(cameraUri)
+            if (ok) {
+                onImage(cameraUri)
+                // The camera's angle, read as the photo comes back (CaptureTilt): a hint, and help standing the model up.
+                val shot = AppState.input
+                CaptureTilt.measure(ctx) { pitch -> if (AppState.input === shot) CaptureTilt.set(shot, pitch) }
+            }
         }
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 

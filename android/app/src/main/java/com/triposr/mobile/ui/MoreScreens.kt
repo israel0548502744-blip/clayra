@@ -1,6 +1,7 @@
 package com.triposr.mobile.ui
 
 import com.triposr.mobile.TurntableVideo
+import com.triposr.mobile.CaptureTilt
 import java.io.File
 import com.triposr.mobile.tr
 import com.triposr.mobile.APP_NAME
@@ -525,36 +526,15 @@ fun ResultScreen() {
 
                 }
                 2 -> {
-            PrintSection(print, showThin, busy, baseCut, onBaseCut = { baseCut = it },
-                solidifying = solidifying,
-                onSolidify = {
-                    busy = true; solidifying = 0f
-                    scope.launch {
-                        val base = mesh
-                        runCatching {
-                            withContext(Dispatchers.Default) {
-                                // At most what the print check reads in full, so it judges this very surface.
-                                val limit = minOf(PRINT_CHECK_MAX_TRIANGLES, Limits.maxTriangles(Runtime.getRuntime().maxMemory() shr 20))
-                                Solidify.run(base, base.sizeMm ?: Printability.TARGET_MM, maxTriangles = limit,
-                                    progress = { p -> solidifying = p })
-                            }
-                        }.onSuccess { r ->
-                            AppState.mesh = r.mesh; cleaned = r.mesh; edited = true; showThin = false
-                            Actions.toast(ctx, tr("תוקן להדפסה: המודל סגור והדפנות בעובי {0} מ״מ לפחות. כדי לשמור, לחץ \"שמור שינויים בפרויקט\" בלשונית עריכה.",
-                                "%.1f".format(r.wallMm)))
-                        }.onFailure {
-                            CrashLog.error("solidify", it)
-                            Actions.toast(ctx, tr("התיקון להדפסה נכשל: {0}", it.message))
-                        }
-                        busy = false; solidifying = null
-                    }
+            // The print wizard (ui/PrintWizard.kt): height, traffic light, make printable, parts, stand, to the slicer.
+            PrintWizard(mesh, print, busy, baseCut, onBaseCut = { baseCut = it }, onBusy = { busy = it },
+                onReplace = { m, msg ->
+                    AppState.mesh = m; cleaned = m; edited = true
+                    Actions.toast(ctx, msg + tr(". כדי לשמור, לחץ \"שמור שינויים בפרויקט\" בלשונית עריכה."))
                 },
-                onShowThin = { on ->
-                    val pm = print
-                    if (on && thinPreview == null && pm != null) thinPreview = Printability.thicknessPreview(pm)
-                    showThin = on
-                },
-                onExport = { f -> export(f) { Actions.share(ctx, it, f) } })
+                onPreview = { m -> thinPreview = m; showThin = m != null },
+                onExport = { f, open -> export(f) { if (open) openIn(ctx, it, f) else Actions.share(ctx, it, f) } },
+                pitchDeg = remember(project.id) { CaptureTilt.load(project.dir(ctx)) })
 
                 }
                 else -> {
