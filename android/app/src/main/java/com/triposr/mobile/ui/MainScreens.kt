@@ -470,10 +470,23 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
     var removeBg by remember { mutableStateOf(Settings.removeBackground(ctx)) }
     var smooth by remember { mutableStateOf(Settings.smooth(ctx)) }
     var generator by remember { mutableStateOf(Settings.generator(ctx)) }
+    var startError by remember { mutableStateOf<String?>(null) }
+    // By goal first (fast / for printing / most accurate, CreateGoals.kt); the model and its settings under "advanced".
+    val goals = remember { goalOptions(ctx) }
+    var goal by remember { mutableStateOf(com.triposr.mobile.Goals.current(ctx)) }
+    var advanced by remember { mutableStateOf(goal == null) }
+    fun pickGoal(o: GoalOption) {
+        goal = o.plan.goal; com.triposr.mobile.Goals.set(ctx, o.plan.goal); startError = null
+        generator = o.plan.model; Settings.setGenerator(ctx, o.plan.model)
+        if (o.plan.smooth == true && !smooth) { smooth = true; Settings.setSmooth(ctx, true) }
+    }
+    // The remembered goal's model and smoothing (a first launch has no model chosen yet).
+    LaunchedEffect(Unit) { goals.firstOrNull { it.plan.goal == goal && it.state == GoalState.READY }?.let { o ->
+        if (generator != o.plan.model || (o.plan.smooth == true && !smooth)) pickGoal(o) } }
+    fun custom() { if (goal != null) { goal = null; com.triposr.mobile.Goals.set(ctx, null) } }
     // The lab app shows a card for each of its models, also one not downloaded or that this phone can't
     // run (dimmed, with the reason below); Sculpzy shows the installed ones.
     val generators = remember { if (BuildConfig.LAB) Generator.entries.filter { it.inThisApp } else Generator.available(ctx) }
-    var startError by remember { mutableStateOf<String?>(null) }
     var sourceMenu by remember { mutableStateOf(false) }
     var showOriginal by remember { mutableStateOf(false) }
     var tapMode by remember { mutableStateOf(false) }
@@ -576,15 +589,28 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = C.Violet, modifier = Modifier.size(18.dp))
             }
 
-            if (generators.size > 1) Section(Modifier.enter(2), title = tr("מודל")) {
+            GoalCards(goals, goal, enabled = !AppState.isRunning) { pickGoal(it) }
+            // Turbo's steps: the goal's, or the user's own setting.
+            val goalSteps = goals.firstOrNull { it.plan.goal == goal && it.plan.model == generator }?.plan?.steps
+            RunsOnLine(generator, goalSteps ?: Settings.turboSteps(ctx).takeIf { generator == Generator.HUNYUAN_TURBO })
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { advanced = !advanced }.padding(vertical = 4.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Tune, null, tint = C.Violet, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(tr("מתקדם"), color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                if (goal == null) Text(tr("מותאם אישית"), color = C.Sub, fontSize = 12.sp, modifier = Modifier.padding(end = 6.dp))
+                Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = C.Sub)
+            }
+            if (advanced && generators.size > 1) Section(Modifier.enter(2), title = tr("מודל")) {
                 GeneratorCards(generators, generator, disabled = { BuildConfig.LAB && !it.ready(ctx) }) {
+                    if (it != generator) custom()
                     generator = it; startError = null
                     if (it.ready(ctx)) Settings.setGenerator(ctx, it)
                 }
                 Text(generator.hint, color = C.Sub, fontSize = 12.sp)
             }
             // Processor and detail apply to the triplane models (TripoSR, Stable Fast 3D); the others run on the NPU.
-            if (generator.family == com.triposr.mobile.Family.TRIPLANE) {
+            if (advanced && generator.family == com.triposr.mobile.Family.TRIPLANE) {
                 // The lab app's models run only on the NPU (Stable Fast 3D's encoder is NPU graphs only), so no processor choice.
                 if (!BuildConfig.LAB) Section(Modifier.enter(2), title = tr("מעבד")) {
                     BackendPicker(backend) { backend = it; Settings.setBackendChoice(ctx, it) }
@@ -598,15 +624,16 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                         color = C.Amber, fontSize = 12.sp)
                 }
             }
-            Section(Modifier.enter(4)) {
+            if (advanced) Section(Modifier.enter(4)) {
                 ToggleRow(tr("הסרת רקע אוטומטית"), tr("מומלץ, אלא אם התמונה כבר בלי רקע"), removeBg) {
                     removeBg = it; Settings.setRemoveBackground(ctx, it); AppState.refreshPreview(it)
                 }
                 ToggleRow(tr("החלקת משטח"), tr("מסיר מדרגות קטנות ושומר על הצורה"), smooth) {
                     smooth = it; Settings.setSmooth(ctx, it)
+                    if (!it && goal == com.triposr.mobile.Goal.PRINT) custom()
                 }
             }
-            AdvancedOptions(smooth, generator)
+            if (advanced) AdvancedOptions(smooth, generator, goalSteps, onCustom = { custom() })
             Spacer(Modifier.height(4.dp))
         }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
@@ -621,6 +648,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
             VariantOptions(generator, canStart = !AppState.isRunning, canCompare = image != null && !AppState.isRunning) {
                 startError = AppState.startCompare(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
             }
+            PrivacyBadge()
             GradientButton(createLabel(generator), Modifier.fillMaxWidth(), sparkles = true, enabled = canStart) { create() }
         }
     }
@@ -632,14 +660,17 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
  * result, so they stay at TripoSR's values.
  */
 @Composable
-private fun AdvancedOptions(smoothOn: Boolean, generator: Generator) {
+private fun AdvancedOptions(smoothOn: Boolean, generator: Generator, goalSteps: Int? = null, onCustom: () -> Unit = {}) {
     val ctx = LocalContext.current
-    var open by remember { mutableStateOf(false) }
+    // Shown under the create screen's "advanced", so already open there.
+    var open by remember { mutableStateOf(true) }
     var steps by remember { mutableFloatStateOf(Settings.sgSteps(ctx).toFloat()) }
     var smartGuidance by remember { mutableStateOf(Settings.sgGuidanceInterval(ctx)) }
     var strength by remember { mutableFloatStateOf(Settings.smoothStrength(ctx).toFloat()) }
     var density by remember { mutableFloatStateOf(Settings.densityThreshold(ctx)) }
-    var turboSteps by remember { mutableFloatStateOf(Settings.turboSteps(ctx).toFloat()) }
+    // The goal's steps while a goal is on (CreateGoals.kt); a change here makes the settings custom.
+    var turboSteps by remember(goalSteps) { mutableFloatStateOf((goalSteps ?: Settings.turboSteps(ctx)).toFloat()) }
+    var fastPoints by remember { mutableStateOf(com.triposr.mobile.PointSampler.fast(ctx)) }
     var turboGuidance by remember { mutableFloatStateOf(Settings.turboGuidance(ctx)) }
     var randomSeed by remember { mutableStateOf(Settings.randomSeed(ctx)) }
     Section {
@@ -682,20 +713,22 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator) {
                 } else if (generator == Generator.HUNYUAN_TURBO) {
                     // Measured Dec 20 (hn_turbo_compare.py on the PC, timings from the S25 Ultra's log).
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((n, label) in listOf(5 to tr("רגיל"), 10 to tr("גבוהה"), 20 to tr("מקסימלית"))) {
+                        for ((n, label) in listOf(Settings.DRAFT_TURBO_STEPS to tr("טיוטה מהירה"), 5 to tr("רגיל"), 10 to tr("גבוהה"), 20 to tr("מקסימלית"))) {
                             val on = turboSteps.roundToInt() == n
                             Text(label, color = if (on) Color.White else C.Sub, fontSize = 13.sp,
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(50))
                                     .background(if (on) C.Violet else C.veil(0x14))
-                                    .pressable { turboSteps = n.toFloat(); Settings.setTurboSteps(ctx, n) }
+                                    .pressable { turboSteps = n.toFloat(); Settings.setTurboSteps(ctx, n); onCustom() }
                                     .padding(horizontal = 12.dp, vertical = 9.dp), textAlign = TextAlign.Center)
                         }
                     }
                     Text(tr("צעדי בנייה: {0}", turboSteps.roundToInt()) + if (turboSteps.roundToInt() == Settings.DEFAULT_TURBO_STEPS) tr(" (ברירת מחדל)") else "",
                         color = C.Text, fontSize = 14.sp)
-                    Slider(turboSteps, { turboSteps = it.roundToInt().toFloat() }, valueRange = 5f..20f,
-                        onValueChangeFinished = { Settings.setTurboSteps(ctx, turboSteps.roundToInt()) }, colors = sliderColors())
+                    Slider(turboSteps, { turboSteps = it.roundToInt().toFloat() }, valueRange = Settings.DRAFT_TURBO_STEPS.toFloat()..20f,
+                        onValueChangeFinished = { Settings.setTurboSteps(ctx, turboSteps.roundToInt()); onCustom() }, colors = sliderColors())
                     Text(tr("כל צעד נוסף מוסיף כחצי שנייה. הצורה נקייה מעט יותר, והשיפור קטן מעבר ל-10 צעדים."), color = C.Sub, fontSize = 12.sp)
+                    if (turboSteps.roundToInt() <= Settings.DRAFT_TURBO_STEPS) Text(tr("טיוטה מהירה: 3 צעדים, טוב לחפצים פשוטים ולבדיקה מהירה. בצורות מורכבות הפרטים גסים יותר."),
+                        color = C.Amber, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
                     Text(tr("חדות פרטים: {0}", "%.1f".format(java.util.Locale.US, turboGuidance)) +
                         if (turboGuidance == Settings.DEFAULT_TURBO_GUIDANCE) tr(" (ברירת מחדל)") else "", color = C.Text, fontSize = 14.sp)
@@ -703,6 +736,10 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator) {
                         onValueChangeFinished = { Settings.setTurboGuidance(ctx, turboGuidance) }, colors = sliderColors())
                     Text(tr("גבוה: פרטים חדים ובולטים יותר. נמוך: משטח רך וחלק יותר. לא משנה את הזמן."), color = C.Sub, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
+                } else if (generator == Generator.SPAR3D) {
+                    ToggleRow(tr("נקודות מהירות (ניסיוני)"),
+                        tr("שלב הנקודות ב-12 צעדים במקום 32 (24 הרצות במקום 64): מהיר יותר בשלב הזה. כבוי עד שתשווה את התוצאות."),
+                        fastPoints) { fastPoints = it; com.triposr.mobile.PointSampler.setFast(ctx, it) }
                 } else if (generator == Generator.TRIPOSR) {
                     Text(tr("עובי ומילוי: %.0f").format(density) + if (density == TripoEngine.DENSITY_THRESHOLD) tr(" (ברירת מחדל)") else "",
                         color = C.Text, fontSize = 14.sp)
@@ -721,6 +758,8 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator) {
                     strength = Settings.DEFAULT_SMOOTH.toFloat(); density = TripoEngine.DENSITY_THRESHOLD
                     steps = Settings.DEFAULT_SG_STEPS.toFloat()
                     turboSteps = Settings.DEFAULT_TURBO_STEPS.toFloat(); turboGuidance = Settings.DEFAULT_TURBO_GUIDANCE; randomSeed = false
+                    if (goalSteps != null) turboSteps = goalSteps.toFloat()
+                    fastPoints = false; com.triposr.mobile.PointSampler.setFast(ctx, false)
                 }
             }
         }
@@ -796,6 +835,7 @@ fun ProcessingScreen() {
                         Chip(tr("רץ על {0}", job.backend.label), C.Violet)
                         Chip("%d:%02d".format(sec / 60, sec % 60), C.Sub)
                     }
+                    ProcessingEta(job)
                     job.note?.let { Text(it, color = C.Amber, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp)) }
                 }
             }

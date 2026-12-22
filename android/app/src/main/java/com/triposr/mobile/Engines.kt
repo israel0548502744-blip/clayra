@@ -148,7 +148,7 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
             val turbo = model == Generator.HUNYUAN_TURBO
             val steps = when {
                 tripoSG -> Settings.sgSteps(ctx)
-                turbo && sg.config.pcmTimesteps > 0 -> Settings.turboSteps(ctx)
+                turbo && sg.config.pcmTimesteps > 0 -> Goals.turboSteps(ctx)
                 else -> sg.config.defaultSteps
             }
             if (turbo) sg.guidance = Settings.turboGuidance(ctx)

@@ -311,6 +311,8 @@ fun ResultScreen() {
                     Icon(if (big) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, tr(if (big) "הקטן" else "הגדל"),
                         tint = Color.White, modifier = Modifier.size(22.dp))
                 }
+                // Colour, clay (matte, no texture: how it prints) or the triangles (CreateGoals.kt).
+                if (clean == null) ViewModeBar(colors, wire, Modifier.align(Alignment.TopStart).padding(12.dp)) { c, w -> colors = c; wire = w }
             }
         if (editor != null) {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
