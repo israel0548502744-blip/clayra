@@ -320,16 +320,17 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
 
     /**
      * The [EncoderCache] key of [image] (CHW, as fed to the chain): the picture and every graph and
-     * constant the encoder chain reads, the point diffusion's too (SPAR3D: its seed is fixed, so the
-     * cloud is part of the picture's output). Null for a single-graph encoder (TripoSR, any processor).
+     * constant the encoder chain reads, the point diffusion's too (SPAR3D: its cloud is part of the output
+     * and depends on [seed], so another seed is another entry). Null for a single-graph encoder (TripoSR,
+     * any processor).
      */
-    fun encoderCacheKey(image: FloatArray): String? {
+    fun encoderCacheKey(image: FloatArray, seed: Long = 0L): String? {
         val chip = cfg.npuChip ?: return null
         if (cfg.encoderParts.isEmpty()) return null
         val stems = cfg.pointDiffusion?.let { p -> listOf(p.imagePart) + p.denoiser.map { it.file } }.orEmpty() + cfg.encoderParts.map { it.file }
         val files = stems.map { it.removeSuffix(".onnx") }.flatMap { listOf("${it}_${chip}_ctx.onnx", "${it}_${chip}_ctx_qnn.bin") }
             .map { ModelStore.file(context, it) } + cfg.constants.map { ModelStore.file(context, it.file) }
-        val extra = cfg.pointDiffusion?.let { "point diffusion seed 0, ${it.timesteps.size} steps, guidance ${it.guidance}" } ?: ""
+        val extra = cfg.pointDiffusion?.let { "point diffusion seed ${seed}, ${it.timesteps.size} steps, guidance ${it.guidance}" } ?: ""
         return EncoderCacheKey.of("triplane:${cfg.modelId}", files.map(EncoderCacheKey::fingerprint), image,
             longArrayOf(1, 3, cfg.imageSize.toLong(), cfg.imageSize.toLong()), extra)
     }
@@ -648,6 +649,8 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         checkField: Boolean = false,
         progress: (Stage, Float) -> Unit,
         cancelled: () -> Boolean,
+        /** SPAR3D's point-cloud seed (another seed gives another version of the object). */
+        seed: Long = 0L,
     ): Output {
         val timings = LinkedHashMap<Stage, Double>()
         fun <T> timed(stage: Stage, block: () -> T): T {
@@ -662,11 +665,11 @@ class TripoEngine(private val context: Context, val cfg: TriplaneConfig = Tripla
         }
 
         // The same picture again (other grid, texture, smoothing): the encoder's output from the cache (EncoderCache).
-        val cacheKey = runCatching { encoderCacheKey(image) }.onFailure { CrashLog.log("Encoder cache key: ${it.message}") }.getOrNull()
+        val cacheKey = runCatching { encoderCacheKey(image, seed) }.onFailure { CrashLog.log("Encoder cache key: ${it.message}") }.getOrNull()
         val cached = cacheKey?.let { EncoderCache.get(context, it, cfg.modelId) }
         val sceneCodes = if (cached != null) timed(Stage.ENCODE) { cached.data } else {
             // SPAR3D: the point cloud of the whole object first (DENOISE), then the chain reads it.
-            val cloud = cfg.pointDiffusion?.let { timed(Stage.DENOISE) { pointCloud(image, 0L, { f -> progress(Stage.DENOISE, f) }, cancelled) } }
+            val cloud = cfg.pointDiffusion?.let { timed(Stage.DENOISE) { pointCloud(image, seed, { f -> progress(Stage.DENOISE, f) }, cancelled) } }
             timed(Stage.ENCODE) { encode(image, cloud) }.also { codes ->
                 cacheKey?.let { EncoderCache.put(context, it, codes, cfg.sceneShape, cfg.modelId) }
             }
