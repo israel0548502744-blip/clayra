@@ -86,6 +86,8 @@ class Preview(
     val selection: Bitmap? = null,
     /** [work] with the foreground as alpha, before framing (TripoSG frames it its own way). */
     val cut: Bitmap? = null,
+    /** Background removal failed or it is a screenshot, so MobileSAM picked the object by itself (shown as a suggestion). */
+    val autoPicked: Boolean = false,
 )
 
 data class Project(
@@ -340,21 +342,37 @@ object AppState {
             else -> Enhance.upscale(app, img).also { upscaled = img to it; CrashLog.log("Upscaled ${img.width}x${img.height} -> ${it.width}x${it.height}") }
         }
         var selection: Bitmap? = null
-        val cut = when {
+        fun samOf(work: Bitmap) = sam?.takeIf { it.first === work }?.second ?: Enhance.samEncode(app, work).also { sam = work to it }
+        var cut = when {
             points.isNotEmpty() && Extras.ready(app, Extras.TAP) -> {
-                val emb = sam?.takeIf { it.first === work }?.second ?: Enhance.samEncode(app, work).also { sam = work to it }
-                val mask = Enhance.samMask(app, emb, points)
+                val mask = Enhance.samMask(app, samOf(work), points)
                 selection = dimOutside(work, mask)
                 Enhance.applyMask(work, mask)
             }
             removeBackground -> Enhance.removeBackground(app, work) { engine().segmenter() }
             else -> work.copy(Bitmap.Config.ARGB_8888, false)
         }
+        val masked = removeBackground || points.isNotEmpty()
+        // Suggest the upscale extra for a tiny object only when it would run on this image.
+        val upscaleOffered = !Extras.active(app, Extras.UPSCALE) && maxOf(img.width, img.height) <= Enhance.UPSCALE_MAX_INPUT
+        var check = Preprocess.check(work, cut, masked, sourceInfo, upscaleOffered)
+        // The cut-out looks wrong (or it's a screenshot) and MobileSAM is installed: pick the object by itself.
+        var auto = false
+        if (points.isEmpty() && removeBackground && Extras.ready(app, Extras.TAP) && AutoPick.wanted(check)) {
+            CrashLog.log("Auto pick wanted: issues=${check.issues} ${check.score?.describe() ?: ""}")
+            runCatching { AutoPick.run(app, work, check) { samOf(work) } }
+                .onFailure { CrashLog.error("auto pick", it) }.getOrNull()?.let { pick ->
+                    selection = dimOutside(work, pick.mask)
+                    cut = Enhance.applyMask(work, pick.mask)
+                    check = Preprocess.check(work, cut, true, sourceInfo, upscaleOffered)
+                    auto = true
+                }
+        }
+        if (masked) cut = runCatching { Preprocess.cleanCut(cut) }.onFailure { CrashLog.error("mask cleanup", it) }.getOrDefault(cut)
         val framed = Preprocess.frameForeground(cut)
-        val check = Preprocess.check(work, cut, removeBackground || points.isNotEmpty(), sourceInfo)
-        CrashLog.log("Preview in %.2fs: removeBg=${removeBackground} taps=${points.size} extras=${Extras.describe(app)} issues=${check.issues} ".format((System.nanoTime() - t0) / 1e9) +
+        CrashLog.log("Preview in %.2fs: removeBg=${removeBackground} taps=${points.size} auto=${auto} extras=${Extras.describe(app)} issues=${check.issues} ".format((System.nanoTime() - t0) / 1e9) +
             check.stats.entries.joinToString { "%s=%.3f".format(it.key, it.value) })
-        return Preview(img, removeBackground, framed, check.issues, work, points, selection, cut)
+        return Preview(img, removeBackground, framed, check.issues, work, points, selection, cut, auto)
     }
 
     private fun dimOutside(src: Bitmap, mask: IntArray): Bitmap {

@@ -483,6 +483,12 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
     // Picture and model chosen: the model's first graph opens ahead (closed again if the screen is left unused).
     LaunchedEffect(preview, generator) { AppState.preload(generator) }
     DisposableEffect(Unit) { onDispose { AppState.cancelPreload() } }
+    // Models other than TripoSR are only offered once installed (Settings.generator).
+    val modelReady = if (BuildConfig.LAB) generator.ready(ctx) else status is ModelStore.Status.Ready || generator != Generator.TRIPOSR
+    // Lab app: why this phone can't run the chosen model (no matching NPU, too little memory), in plain words.
+    val blocked = remember(generator) { if (BuildConfig.LAB) generator.unavailableReason(ctx) else null }
+    val canStart = image != null && modelReady && blocked == null && !AppState.isRunning
+    fun create() { startError = AppState.start(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth) }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(tr("תמונה לתלת־ממד"), onBack = { AppState.back() })
@@ -561,7 +567,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 }
                 if (AppState.tapPoints.isNotEmpty()) SoftButton(tr("נקה"), Modifier.weight(0.5f)) { AppState.clearTaps() }
             }
-            preview?.issues?.forEach { IssueCard(it) }
+            if (preview != null) PreviewNotes(preview, tapAvailable, tapMode, canStart, onCreate = { create() }, onTapOther = { tapMode = true })
 
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable { PhotoTips.show = true }.padding(vertical = 4.dp).enter(1),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -604,10 +610,6 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
             Spacer(Modifier.height(4.dp))
         }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-            // Models other than TripoSR are only offered once installed (Settings.generator).
-            val modelReady = if (BuildConfig.LAB) generator.ready(ctx) else status is ModelStore.Status.Ready || generator != Generator.TRIPOSR
-            // Lab app: why this phone can't run the chosen model (no matching NPU, too little memory), in plain words.
-            val blocked = remember(generator) { if (BuildConfig.LAB) generator.unavailableReason(ctx) else null }
             val why = startError ?: blocked ?: if (!modelReady) {
                 if (BuildConfig.LAB) tr("קודם צריך להוריד את {0} (עוד › מודלים ומעבדים)", generator.label) else tr("קודם צריך להוריד את המודל (במסך הבית)")
             } else null
@@ -615,10 +617,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
                 Text(why, color = if (startError != null) C.Red else C.Amber, fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), textAlign = TextAlign.Center)
             }
-            GradientButton(tr("צור מודל 3D"), Modifier.fillMaxWidth(), sparkles = true,
-                enabled = image != null && modelReady && blocked == null && !AppState.isRunning) {
-                startError = AppState.start(if (BuildConfig.LAB) null else backend, quality, removeBg, smooth)
-            }
+            GradientButton(tr("צור מודל 3D"), Modifier.fillMaxWidth(), sparkles = true, enabled = canStart) { create() }
         }
     }
 }

@@ -147,6 +147,14 @@ class ScreenshotTest {
         AppState.preview = null
     }
 
+    @Test fun createAutoPick() {
+        val img = sampleImage(3)
+        AppState.input = img
+        AppState.preview = Preview(img, true, sampleImage(3), listOf(ImageIssue.SCREENSHOT, ImageIssue.BLURRY), autoPicked = true)
+        shot("11b_create_auto_pick") { CreateScreen({}, {}, {}) }
+        AppState.preview = null
+    }
+
     @Test fun processing() {
         AppState.framed = sampleImage()
         AppState.job = JobState(stage = Stage.FIELD, stageProgress = 0.62f, status = "בניית שדה תלת־ממד", backend = Backend.GPU)
