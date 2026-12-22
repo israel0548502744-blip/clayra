@@ -1,0 +1,5 @@
+meshoptimizer (MIT, Copyright (c) 2016-2026 Arseny Kapoulkine)
+https://github.com/zeux/meshoptimizer
+Tag v1.3, commit 9e1f07b159d3cb777f1c67ed31fc11fd117986f4.
+Copied unchanged: src/meshoptimizer.h, src/simplifier.cpp, src/allocator.cpp, LICENSE.md.
+To update: copy the same files from a newer tag and change the tag above.

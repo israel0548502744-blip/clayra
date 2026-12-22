@@ -42,6 +42,7 @@ jobs:
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           "$BT/aapt2" dump badging Clayra.apk | grep -E "^package|application-label:"
           "$BT/apksigner" verify --print-certs Clayra.apk | grep -i "SHA-256"
+          unzip -lv Clayra.apk | grep -E "libclayra_mesh.so" || { echo "native library missing from the APK"; exit 1; }
 
       - name: Publish the release
         env:
