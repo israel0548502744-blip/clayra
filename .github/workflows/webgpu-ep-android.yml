@@ -23,7 +23,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a, x86_64]   # x86_64 only for the emulator test
+        # x86_64: for the emulator test; linux: the same source for the checks of the model files in CI
+        abi: [arm64-v8a, x86_64, linux]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -41,16 +42,16 @@ jobs:
       - name: Source
         run: |
           git clone --depth 1 -b "v$ORT_VERSION" https://github.com/microsoft/onnxruntime /tmp/ort
-          python convert/webgpu_android/patch_factory.py /tmp/ort
+          python convert/webgpu_android/patch_ort.py /tmp/ort
           git -C /tmp/ort diff --stat
       - name: Build
         run: |
           set -o pipefail
           cd /tmp/ort
           pip install -r tools/ci_build/requirements/pybind/requirements.txt || pip install numpy setuptools wheel
-          NDK="$ANDROID_HOME/ndk/27.3.13750724"
-          python tools/ci_build/build.py --build_dir /tmp/b --config Release --android --android_abi ${{ matrix.abi }} --android_api 29 \
-            --android_sdk_path "$ANDROID_HOME" --android_ndk_path "$NDK" --android_cpp_shared --cmake_generator Ninja \
+          target=""
+          [ "${{ matrix.abi }}" = linux ] || target="--android --android_abi ${{ matrix.abi }} --android_api 29 --android_sdk_path $ANDROID_HOME --android_ndk_path $ANDROID_HOME/ndk/27.3.13750724"
+          python tools/ci_build/build.py --build_dir /tmp/b --config Release $target --cmake_generator Ninja \
             --use_webgpu shared_lib --disable_rtti --skip_tests --skip_submodule_sync --parallel --update --build \
             --targets onnxruntime_providers_webgpu --compile_no_warning_as_error \
             --cmake_extra_defines onnxruntime_BUILD_UNIT_TESTS=OFF 2>&1 | tail -n 400
@@ -72,6 +73,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view $TAG >/dev/null 2>&1 || gh release create $TAG --prerelease --latest=false --title "ONNX Runtime $ORT_VERSION WebGPU plugin for Android" \
-            --notes "ONNX Runtime $ORT_VERSION (MIT, Microsoft) WebGPU execution provider with Dawn (BSD-3-Clause), built for Android from the official source with one change: convert/webgpu_android/patch_factory.py." \
+            --notes "ONNX Runtime $ORT_VERSION (MIT, Microsoft) WebGPU execution provider with Dawn (BSD-3-Clause), built for Android from the official source with the changes in convert/webgpu_android/patch_ort.py." \
             || gh release view $TAG >/dev/null
           gh release upload $TAG out/* --clobber
