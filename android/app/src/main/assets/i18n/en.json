@@ -916,7 +916,7 @@
 "על איזה מעבד לרוץ": "Which processor to run on",
 "אוטומטי בחר בטלפון הזה: {0}.": "Automatic picked for this phone: {0}.",
 "ה-NPU משתמש בקבצים שנבנו במיוחד למעבד של הטלפון הזה.": "The NPU uses files built for this phone's chip.",
-"ה-GPU רץ בכל טלפון עם Vulkan 1.1.": "The GPU works on any phone with Vulkan 1.1.",
+"ה-GPU מתאים לרוב הטלפונים החדשים.": "The GPU fits most newer phones.",
 "ה-CPU רץ בכל טלפון.": "The CPU works on any phone.",
 "למעבד של הטלפון הזה אין גרסת NPU.": "There is no NPU version for this phone's chip.",
 "GPU ו-CPU משתמשים באותה חבילה להורדה.": "GPU and CPU use the same download.",
