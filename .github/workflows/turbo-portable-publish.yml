@@ -76,7 +76,7 @@ jobs:
             --notes "Hunyuan3D-2mini-Turbo (5 steps, 512 latents, image encoder at 518) as ONNX graphs for any phone's CPU or GPU, for the Clayra app. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea."
           gh release upload "$TAG" ./* -R "$GITHUB_REPOSITORY" --clobber
       - name: Whole runs on the GPU engine (software Vulkan)
-        run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor gpu --name final_gpu_lavapipe --pictures 1 --mesh --out ~/w/out
+        run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor gpu --name final_gpu_lavapipe --pictures 3 --mesh --out ~/w/out
       - name: Publish the check's results
         env:
           GH_TOKEN: ${{ github.token }}

@@ -409,9 +409,11 @@ def write(pipe, out, bits, block, chunk, only=None):
         t0 = time.time()
         blob, packed = Blob(os.path.join(out, name + ".bin")), {}
         for flavor in FLAVORS:
-            # The first encoder layers lose the most from rounded inputs, and on the GPU far more than on the CPU
-            # (0.135 of the part's output against 0.021; without rounding 0.019): there the GPU keeps its inputs.
-            g = Graph(blob, flavor, bits, block, packed, level=1 if (name, flavor) == ("hn_dino0", "gpu") else 4)
+            # The first encoder layers lose the most from rounded inputs, on the GPU far more than on the CPU (hn_dino0:
+            # 0.135 of its output against 0.021). Without rounding there, the whole encoder's error on the GPU went
+            # from 0.10 to 0.02 (0.03 on the CPU).
+            exact = flavor == "gpu" and name in ("hn_dino0", "hn_dino1")
+            g = Graph(blob, flavor, bits, block, packed, level=1 if exact else 4)
             build(g)
             g.save(os.path.join(out, f"{name}_{flavor}.onnx"))
         blob.close()
