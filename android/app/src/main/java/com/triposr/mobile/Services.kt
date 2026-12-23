@@ -392,7 +392,9 @@ object ModelStore {
      */
     fun adoptLocal(ctx: Context, pack: Pack): Boolean {
         known(ctx, pack)
-        val here = dir(ctx).list()?.toList().orEmpty() + pack.folder?.let { File(dir(ctx), it).list()?.toList() }.orEmpty()
+        // Files only: a pack's own folder ("hunyuan_turbo") also begins like Hunyuan's files.
+        fun filesIn(d: File) = d.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
+        val here = filesIn(dir(ctx)) + pack.folder?.let { filesIn(File(dir(ctx), it)) }.orEmpty()
         val names = matching(pack, here) ?: pack.files()
         if (names.isEmpty() || names.any { file(ctx, pack, it).length() <= 0 }) {
             CrashLog.log("QA: ${pack.key} not adopted, files missing (${names.size} found)")

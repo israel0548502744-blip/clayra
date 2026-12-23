@@ -1,4 +1,4 @@
-name: Turbo on CPU and GPU in the app (emulator)
+name: Turbo on CPU and GPU in the app (emulator test)
 
 # The real app and the real pack on an Android emulator: Turbo on the CPU from picture to model, and the
 # GPU engine's loading and self-check on the emulator's software Vulkan. Says nothing about a phone's speed.
