@@ -1,0 +1,77 @@
+name: Turbo for the CPU and the GPU (convert, measure, publish)
+
+# Hunyuan3D-2mini Turbo as ONNX graphs for any phone (convert/turbo_portable.py), measured on an ARM
+# runner with the same ONNX Runtime version and CPU kernels as the app. The GPU check runs in
+# turbo-portable-gpu.yml. LICENSE: Tencent Hunyuan 3D 2.0 Community License (not valid in the EU, UK and
+# South Korea); the license, the Notice and the change notice go with the pack.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["turbo-cpu-gpu"]
+    paths: ["convert/turbo_portable.py", "convert/portable_check.py", ".github/workflows/turbo-portable.yml"]
+
+permissions:
+  contents: write
+
+env:
+  REPO_ID: tencent/Hunyuan3D-2mini
+  TURBO: hunyuan3d-dit-v2-mini-turbo
+  TURBO_VAE: hunyuan3d-vae-v2-mini-turbo
+  TEST_TAG: turbo-portable-test
+  HN_LATENTS: "512"
+  HN_DINO_SIZE: "518"
+  HN_QUERY_CHUNK: "16384"
+  EXAMPLES: https://api.github.com/repos/VAST-AI-Research/TripoSG/contents/assets/example_data?ref=fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c
+  ISNET: https://github.com/israel0548502744-blip/makeo3d-public/releases/download/extras-v1/isnet_general.onnx
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        pack: ["w8b128:8:128", "w8b32:8:32", "w4b32:4:32"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Machine
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          lscpu | grep -E "Model name|^CPU\(s\)|Flags"; free -g; df -h / /mnt || true; mkdir -p ~/w
+      - name: Install
+        run: |
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" onnx==1.17.0 onnxruntime==1.29.0 transformers==4.46.3 huggingface_hub safetensors pyyaml scipy pillow scikit-image trimesh rtree
+      - name: Weights and pictures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -c "import os; from huggingface_hub import snapshot_download; t=os.environ['TURBO']; v=os.environ['TURBO_VAE']; snapshot_download(os.environ['REPO_ID'], local_dir=os.path.expanduser('~/w/weights'), allow_patterns=[f'{t}/config.yaml', f'{t}/model.fp16.safetensors', f'{v}/config.yaml', f'{v}/model.fp16.safetensors'])"
+          mkdir -p ~/w/img && cd ~/w/img
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "$EXAMPLES" | python -c "import json,sys; [print(f['download_url']) for f in json.load(sys.stdin)]" > ../list.txt
+          for u in $(grep -E "hjswed|uegvsd|jkghed" ../list.txt); do curl -fsSL -O "$u"; done
+          curl -fsSL -o ../isnet.onnx "$ISNET"; ls -la
+      - name: Write the pack
+        run: |
+          IFS=: read -r name bits block <<< "${{ matrix.pack }}"
+          python convert/turbo_portable.py --weights ~/w/weights --out ~/w/pack --bits $bits --block $block --chunk 16384 | grep -v '^[ {}]'
+          du -sh ~/w/pack; ls -la ~/w/pack
+      - name: Float reference
+        run: python convert/portable_check.py ref --weights ~/w/weights --images "$(ls ~/w/img/* | paste -sd,)" --isnet ~/w/isnet.onnx --out ~/w/ref
+      - name: The pack on the ARM CPU (4 cores)
+        run: |
+          IFS=: read -r name bits block <<< "${{ matrix.pack }}"
+          python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor cpu --name cpu_$name --mesh --out ~/w/out
+          python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor cpu --name cpu_${name}_2threads --threads 2 --pictures 1 --out ~/w/out
+      - name: Publish the measurements and the pack for the GPU check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          IFS=: read -r name bits block <<< "${{ matrix.pack }}"
+          gh release view $TEST_TAG >/dev/null 2>&1 || gh release create $TEST_TAG --prerelease --latest=false --title "Turbo on CPU and GPU: test results" \
+            --notes "Measurements only (Tencent Hunyuan 3D 2.0 Community License)." || gh release view $TEST_TAG >/dev/null
+          tar -C ~/w -cf ~/w/ref.tar ref
+          gh release upload $TEST_TAG ~/w/out/*.json ~/w/out/*.png ~/w/ref.tar --clobber
