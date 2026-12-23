@@ -130,7 +130,9 @@ dependencies {
     // QR code encoder for the QR plate (Apache-2.0).
     implementation("com.google.zxing:core:3.5.3")
     // ONNX Runtime with the Qualcomm QNN execution provider (pulls in com.qualcomm.qti:qnn-runtime).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0")
+    // That one is arm64 only: the emulator test (-PqaAbi=x86_64) takes the plain build of the same version.
+    implementation(if (findProperty("qaAbi") == "x86_64") "com.microsoft.onnxruntime:onnxruntime-android:1.29.0"
+        else "com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0")
     // QNN libraries matching the QAIRT version (2.51) that compiles the NPU pack in CI
     // (onnxruntime-qnn 2.7.0); a context binary needs a runtime at least as new as its compiler.
     implementation("com.qualcomm.qti:qnn-runtime:2.51.0")

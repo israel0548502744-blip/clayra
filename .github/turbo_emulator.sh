@@ -27,7 +27,8 @@ run() {
     sleep 5; i=$((i + 5))
     adb shell pidof $P >/dev/null || { echo "the app died"; break; }
   done
-  adb exec-out screencap -p > "/tmp/out/$1.png" || true
+  adb shell dumpsys meminfo $P 2>/dev/null | grep -E "TOTAL PSS|Native Heap  " || true
+  for p in $(adb shell pidof $P); do adb shell grep -E "VmHWM\|VmRSS" "/proc/$p/status"; done || true
   grep -E "TripoSR" /tmp/out/logcat.txt | grep -E "Turbo|GPU|QA|ENGINE|FATAL|Exception|profile" | tail -60
 }
 run CPU 2400

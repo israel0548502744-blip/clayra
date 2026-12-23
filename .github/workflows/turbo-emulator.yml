@@ -50,7 +50,7 @@ jobs:
           target: google_apis
           arch: x86_64
           cores: 4
-          ram-size: 8192M
+          ram-size: 7680M
           heap-size: 512M
           disk-size: 12G
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -feature Vulkan
