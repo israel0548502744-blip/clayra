@@ -181,9 +181,9 @@ fun TurboProcessorPicker() {
         val now = TurboProcessor.current
         Text(when {
             choice == null -> tr("אוטומטי בחר בטלפון הזה: {0}.", now.short)
-            now == Backend.NPU -> tr("ה-NPU הוא המהיר ביותר.")
+            now == Backend.NPU -> tr("ה-NPU משתמש בקבצים שנבנו במיוחד למעבד של הטלפון הזה.")
             now == Backend.GPU -> tr("ה-GPU רץ בכל טלפון עם Vulkan 1.1.")
-            else -> tr("ה-CPU רץ בכל טלפון, והוא האיטי ביותר.")
+            else -> tr("ה-CPU רץ בכל טלפון.")
         } + (if (!TurboProcessor.hasNpu) " " + tr("למעבד של הטלפון הזה אין גרסת NPU.") else "") +
             (if (now != Backend.NPU) " " + tr("GPU ו-CPU משתמשים באותה חבילה להורדה.") else ""),
             color = C.Sub, fontSize = 12.sp)

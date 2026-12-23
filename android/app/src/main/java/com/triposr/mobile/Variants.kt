@@ -62,7 +62,7 @@ object Variants {
     /** Seconds per run when this phone has no finished run of the model yet (S25 Ultra, Dec 2026). */
     fun fallbackSeconds(g: Generator): Double = when (g) {
         Generator.SF3D -> 20.0
-        Generator.HUNYUAN_TURBO -> 28.0
+        Generator.HUNYUAN_TURBO -> if (Engines.backendOf(g) == Backend.NPU) 28.0 else RunTimes.turboElsewhere(10)
         Generator.SPAR3D -> 30.0
         Generator.HUNYUAN_MINI -> 60.0
         Generator.TRIPOSR -> 15.0

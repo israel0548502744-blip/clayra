@@ -64,10 +64,16 @@ object RunTimes {
      */
     fun fallbackSeconds(g: Generator, steps: Int?): Double = when (g) {
         Generator.SF3D -> 20.0
-        Generator.HUNYUAN_TURBO -> (steps ?: Settings.DEFAULT_TURBO_STEPS).let { s -> if (s >= 20) 28.0 else 22.0 + (s - 10) * 0.6 }
+        Generator.HUNYUAN_TURBO -> if (Engines.backendOf(g) != Backend.NPU) turboElsewhere(steps ?: Settings.DEFAULT_TURBO_STEPS) else (steps ?: Settings.DEFAULT_TURBO_STEPS).let { s -> if (s >= 20) 28.0 else 22.0 + (s - 10) * 0.6 }
         Generator.HUNYUAN_MINI -> 60.0
         else -> Variants.fallbackSeconds(g)
     }
+
+    /**
+     * Turbo on the CPU or the GPU before this phone's first run there: 65 s at 5 steps and 5.7 s a step measured
+     * on 4 server ARM cores (Neoverse N2, Dec 23), with room for a phone's slower ones. No phone was timed yet.
+     */
+    fun turboElsewhere(steps: Int): Double = 90.0 + (steps - 5) * 7.0
 
     /** The whole run: the median of this phone's last runs of it, else [fallbackSeconds]. */
     fun estimate(runs: List<PastRun>, g: Generator, steps: Int?, fastPoints: Boolean? = null): Double =
