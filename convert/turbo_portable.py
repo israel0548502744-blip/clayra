@@ -433,7 +433,8 @@ def session(folder, name, flavor, threads=0, profile=None):
         return ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
     # Every operator must run on the GPU: a silent fallback would copy back and forth on the phone.
     so.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
-    if "WebGpuExecutionProvider" in ort.get_available_providers():      # the onnxruntime-webgpu wheel
+    # The onnxruntime-webgpu wheel has it built in. (Once the plugin is registered its name is listed too.)
+    if not _gpu and "WebGpuExecutionProvider" in ort.get_available_providers():
         return ort.InferenceSession(path, so, providers=["WebGpuExecutionProvider"])
     if not _gpu:
         lib = os.environ.get("TURBO_GPU_LIB")       # built by webgpu-ep-android.yml, as the app's own

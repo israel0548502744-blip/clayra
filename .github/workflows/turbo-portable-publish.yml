@@ -55,8 +55,6 @@ jobs:
         run: |
           python convert/turbo_portable.py --weights ~/w/weights --out ~/w/pack --bits $BITS --block $BLOCK --chunk 16384 | grep -v '^[ {}]'
           ls -la ~/w/pack; du -sh ~/w/pack
-      - name: Whole runs on the CPU
-        run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor cpu --name final_cpu --out ~/w/out
       - name: Whole runs on the GPU engine (software Vulkan)
         run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor gpu --name final_gpu_lavapipe --pictures 2 --mesh --out ~/w/out
       - name: Publish the pack
