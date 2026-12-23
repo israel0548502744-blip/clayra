@@ -112,7 +112,7 @@ class FieldRepairTest {
         // The engines' grid: 257³. A shell with a bubble and a thin fin, at 1.2 mm on a 60 mm print.
         val n = 257
         val f = FloatArray(n * n * n)
-        val h = n / 2f
+        val h = (n / 2).toFloat()  // on a cell, so the one-cell fin has cells
         for (i in 0 until n) for (j in 0 until n) for (k in 0 until n) {
             val edge = i == 0 || j == 0 || k == 0 || i == n - 1 || j == n - 1 || k == n - 1
             val r = len(i - h, j - h, k - h)
