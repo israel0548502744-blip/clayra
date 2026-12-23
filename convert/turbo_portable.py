@@ -95,7 +95,8 @@ def quantize(w, bits, block):
 class Graph:
     """Builds one part for one flavor. Tensors are referred to by name."""
 
-    def __init__(self, blob, flavor, bits, block, packed):
+    def __init__(self, blob, flavor, bits, block, packed, level=4):
+        self.level = level        # MatMulNBits accuracy_level: 4 = the input is rounded to 8 bits too (faster), 1 = it is not
         self.blob, self.dtype, self.bits, self.block = blob, FLAVORS[flavor], bits, block
         self.elem = TP.FLOAT if self.dtype == np.float32 else TP.FLOAT16
         self.nodes, self.inits, self.ins, self.outs, self.count = [], [], [], [], 0
@@ -150,7 +151,7 @@ class Graph:
             ins = [x, self.const(name + ".q", codes), self.const(name + ".s", scales)]
             if b is not None:
                 ins += ["", "", self.const(name + ".b", b)]
-            return self.op("MatMulNBits", ins, MS, K=k, N=n, bits=self.bits, block_size=self.block, accuracy_level=4)
+            return self.op("MatMulNBits", ins, MS, K=k, N=n, bits=self.bits, block_size=self.block, accuracy_level=self.level)
         y = self.op("MatMul", [x, self.const(name + ".w", w)])
         return y if b is None else self.op("Add", [y, self.const(name + ".b", b)])
 
@@ -408,7 +409,9 @@ def write(pipe, out, bits, block, chunk, only=None):
         t0 = time.time()
         blob, packed = Blob(os.path.join(out, name + ".bin")), {}
         for flavor in FLAVORS:
-            g = Graph(blob, flavor, bits, block, packed)
+            # The first encoder layers lose the most from rounded inputs, and on the GPU far more than on the CPU
+            # (0.135 of the part's output against 0.021; without rounding 0.019): there the GPU keeps its inputs.
+            g = Graph(blob, flavor, bits, block, packed, level=1 if (name, flavor) == ("hn_dino0", "gpu") else 4)
             build(g)
             g.save(os.path.join(out, f"{name}_{flavor}.onnx"))
         blob.close()

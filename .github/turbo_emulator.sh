@@ -33,7 +33,8 @@ run() {
 }
 run CPU 2400
 grep -q "ENGINE RUN .*backend=CPU .*tri=[1-9]" /tmp/out/logcat.txt && echo "CPU RUN OK" || echo "CPU RUN FAILED"
-run GPU 1500
+# The emulator's GPU is software without 16-bit arithmetic: enough to see the engine load, the check pass and the model start.
+run GPU 150
 grep -E "GPU (check|engine)" /tmp/out/logcat.txt || echo "no GPU lines"
 grep -q "ENGINE RUN .*backend=GPU .*tri=[1-9]" /tmp/out/logcat.txt && echo "GPU RUN OK" || echo "GPU run did not finish here"
 grep -q "ENGINE RUN .*backend=CPU .*tri=[1-9]" /tmp/out/logcat.txt

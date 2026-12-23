@@ -157,6 +157,8 @@ object GpuRuntime {
 
     fun cpuOptions(): OrtSession.SessionOptions = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(threads)
+        // Every open part would otherwise keep its working memory (~220 MB) after a run; no slower without (measured).
+        setCPUArenaAllocator(false)
         // Several parts stay open, each with its own threads: idle ones must not spin on the cores in use.
         addConfigEntry("session.force_spinning_stop", "1")
     }
