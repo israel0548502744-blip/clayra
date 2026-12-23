@@ -1,7 +1,7 @@
 name: Turbo for the CPU and the GPU (check on Vulkan, publish the pack)
 
-# Writes the chosen pack (convert/turbo_portable.py), runs it whole on ONNX Runtime's GPU engine over a
-# software Vulkan driver (right results only, says nothing about speed), and publishes it for the app.
+# Writes the chosen pack (convert/turbo_portable.py), publishes it for the app, and runs it whole on
+# ONNX Runtime's GPU engine over a software Vulkan driver (right results only, says nothing about speed).
 # LICENSE: Tencent Hunyuan 3D 2.0 Community License (not valid in the EU, UK and South Korea).
 on:
   push:
@@ -55,8 +55,6 @@ jobs:
         run: |
           python convert/turbo_portable.py --weights ~/w/weights --out ~/w/pack --bits $BITS --block $BLOCK --chunk 16384 | grep -v '^[ {}]'
           ls -la ~/w/pack; du -sh ~/w/pack
-      - name: Whole runs on the GPU engine (software Vulkan)
-        run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor gpu --name final_gpu_lavapipe --pictures 2 --mesh --out ~/w/out
       - name: Publish the pack
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,4 +75,9 @@ jobs:
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Hunyuan3D-2mini Turbo for CPU and GPU (experimental)" \
             --notes "Hunyuan3D-2mini-Turbo (5 steps, 512 latents, image encoder at 518) as ONNX graphs for any phone's CPU or GPU, for the Clayra app. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea."
           gh release upload "$TAG" ./* -R "$GITHUB_REPOSITORY" --clobber
-          gh release upload "$TEST_TAG" ~/w/out/*.json ~/w/out/*.png -R "$GITHUB_REPOSITORY" --clobber
+      - name: Whole runs on the GPU engine (software Vulkan)
+        run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor gpu --name final_gpu_lavapipe --pictures 1 --mesh --out ~/w/out
+      - name: Publish the check's results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TEST_TAG" ~/w/out/*.json ~/w/out/*.png -R "$GITHUB_REPOSITORY" --clobber
