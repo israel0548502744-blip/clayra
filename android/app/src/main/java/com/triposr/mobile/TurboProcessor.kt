@@ -123,6 +123,9 @@ object TurboProcessor {
         "Vulkan 1.1 ${if (hasGpu) "yes" else "no"}, GPU check ${GpuRuntime.verdict(ctx)?.let { if (it) "ok, ${GpuRuntime.flavor(ctx)} graphs" else "failed" } ?: "not run"})"
 }
 
+/** The GPU can't run Turbo here (its own message for the user); automatic goes on with the CPU. */
+class GpuFailed(message: String) : IllegalStateException(message)
+
 /**
  * ONNX Runtime's WebGPU engine on Android: a plugin library built in CI (webgpu-ep-android.yml) that
  * drives the phone's GPU through Vulkan, on any maker's chip.
@@ -137,11 +140,11 @@ object GpuRuntime {
 
     @Synchronized private fun devices(ctx: Context): List<OrtEpDevice> {
         devices?.let { return it }
-        if (!shipped(ctx)) throw IllegalStateException(tr("ספריית ה-GPU חסרה בגרסה הזאת של האפליקציה"))
+        if (!shipped(ctx)) throw GpuFailed(tr("ספריית ה-GPU חסרה בגרסה הזאת של האפליקציה"))
         val env = OrtEnvironment.getEnvironment()
         env.registerExecutionProviderLibrary(NAME, lib(ctx).absolutePath)
         val found = env.epDevices.filter { "webgpu" in it.epName.lowercase(Locale.US) }.take(1)
-        if (found.isEmpty()) throw IllegalStateException(tr("לא נמצא GPU מתאים בטלפון הזה. בחר אוטומטי או CPU ונסה שוב."))
+        if (found.isEmpty()) throw GpuFailed(tr("לא נמצא GPU מתאים בטלפון הזה. בחר אוטומטי או CPU ונסה שוב."))
         CrashLog.log("GPU engine registered: ${found.joinToString { "${it.epName} ${it.device}" }}")
         return found.also { devices = it }
     }
@@ -212,7 +215,7 @@ object GpuRuntime {
                 errors.withIndex().all { (i, e) -> e <= ProcessorRules.CHECK_LIMITS[i] }
             }.onFailure { CrashLog.error("GPU check (${flavor} graph)", it) }.getOrDefault(false)
             devices(ctx)  // no library or no GPU: that reason, not a wrong result
-            val flavor = listOf("gpu", "cpu").firstOrNull { right(it) } ?: throw IllegalStateException(tr("ה-GPU בטלפון הזה לא מחשב את המודל נכון. בחר אוטומטי או CPU ונסה שוב."))
+            val flavor = listOf("gpu", "cpu").firstOrNull { right(it) } ?: throw GpuFailed(tr("ה-GPU בטלפון הזה לא מחשב את המודל נכון. בחר אוטומטי או CPU ונסה שוב."))
             prefs(ctx).edit().putString("stamp", stamp()).putString("flavor", flavor).putBoolean("ok", true).apply()
         } catch (e: Exception) {
             CrashLog.error("GPU check", e)

@@ -436,7 +436,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
 
         CrashLog.log("${tag} cond ${stats(cond)}; latents ${stats(latents)}")
         if (backend == Backend.GPU && latents.any { it.isNaN() || it.isInfinite() })
-            throw IllegalStateException(tr("ה-GPU בטלפון הזה לא מחשב את המודל נכון. בחר אוטומטי או CPU ונסה שוב."))
+            throw GpuFailed(tr("ה-GPU בטלפון הזה לא מחשב את המודל נכון. בחר אוטומטי או CPU ונסה שוב."))
         val res = COARSE shl LEVELS
         val field = timed(Stage.FIELD) { field(latents, progress, cancelled) }
         CrashLog.log("${tag} field ${stats(field)}, inside ${"%.1f".format(field.count { it > 0 } * 100.0 / field.size)}%")

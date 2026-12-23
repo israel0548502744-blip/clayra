@@ -37,6 +37,12 @@ jobs:
           for f in $(find android/app/build/intermediates -path '*stripped_native_libs*' -name 'libclayra_mesh.so'); do
             echo "$f: $(stat -c %s "$f") bytes, $(gzip -9 -c "$f" | wc -c) compressed"
           done || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: android/app/build/screenshots
+          retention-days: 5
       - name: Test report summary
         if: always()
         run: |

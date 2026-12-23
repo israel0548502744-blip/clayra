@@ -151,7 +151,8 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (k == chain.lastIndex) throw e
+                // Only what the GPU itself did wrong: "no shape in the picture" is the same on every processor.
+                if (k == chain.lastIndex || !(e is GpuFailed || e is ai.onnxruntime.OrtException)) throw e
                 CrashLog.error("${model.label} on the ${b.short}, trying ${chain[k + 1].short}", e)
                 GpuRuntime.fail(ctx)
                 NpuPool.closeAll("${b.short} failed")
