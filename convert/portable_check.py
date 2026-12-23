@@ -13,7 +13,6 @@ import argparse
 import glob
 import json
 import os
-import resource
 import sys
 import time
 
@@ -69,6 +68,15 @@ def surface(pipe, p, kv, chunk, path):
     return len(f)
 
 
+def memory(reset=False):
+    """The highest resident memory (MB) since the last reset; a reset returns what is in use now."""
+    if reset:
+        with open("/proc/self/clear_refs", "w") as f:
+            f.write("5")
+    with open("/proc/self/status") as f:
+        return next(int(x.split()[1]) for x in f if x.startswith("VmHWM")) >> 10
+
+
 def run(a):
     os.makedirs(a.out, exist_ok=True)
     pipe = load(a)
@@ -84,6 +92,7 @@ def run(a):
     rep = {}
     for f in sorted(glob.glob(os.path.join(a.ref, "*.npz")))[:a.pictures]:
         tag, z = os.path.splitext(os.path.basename(f))[0], np.load(f)
+        base = memory(reset=True)
         enc, den, dec = (tp.Portable(pipe, a.pack, a.flavor, a.threads, keep=k) for k in (False, True, True))
         cond = enc.encode(z["image"])
         print("encoder done", round(sum(sum(v) for v in enc.times.values()), 1), flush=True)
@@ -93,7 +102,7 @@ def run(a):
         kv = dec.kv(lat)
         inside = dec.query(kv, grid_points(), chunk) < 0
         q = dec.times[("hn_vae_query", "run")]
-        r = {"cond_rel_rms": round(tp.rel(cond, z["cond"]), 4), "latent_rel_rms": round(tp.rel(lat, z["lat"]), 4),
+        r = {"cond_rel_rms": round(tp.rel(cond, z["cond"]), 6), "latent_rel_rms": round(tp.rel(lat, z["lat"]), 6),
              "iou": round(float((inside & z["inside"]).sum() / max(1, (inside | z["inside"]).sum())), 4),
              "bad_values": int((~np.isfinite(lat)).sum() + (~np.isfinite(cond)).sum())}
         st = {}
@@ -104,7 +113,7 @@ def run(a):
         r["seconds"] = {"encode": round(st["dino"]["open"] + st["dino"]["run"], 2), "denoise": round(st["dit"]["open"] + st["dit"]["run"], 2),
                         "field": round(st["vae_kv"]["open"] + st["vae_kv"]["run"] + field, 2)}
         r["seconds"]["total"] = round(sum(r["seconds"].values()), 2)
-        r["peak_mb"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss >> 10
+        r["pack_peak_mb"] = memory() - base      # what the pack added on top of this script, at its highest
         if a.mesh:
             path = os.path.join(a.out, f"{a.name}_{tag}.glb")
             r["triangles"] = surface(pipe, dec, kv, chunk, path)

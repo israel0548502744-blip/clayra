@@ -1,0 +1,82 @@
+name: Turbo for the CPU and the GPU (check on Vulkan, publish the pack)
+
+# Writes the chosen pack (convert/turbo_portable.py), runs it whole on ONNX Runtime's GPU engine over a
+# software Vulkan driver (right results only, says nothing about speed), and publishes it for the app.
+# LICENSE: Tencent Hunyuan 3D 2.0 Community License (not valid in the EU, UK and South Korea).
+on:
+  push:
+    branches: ["turbo-cpu-gpu"]
+    paths: [".github/workflows/turbo-portable-publish.yml"]
+
+permissions:
+  contents: write
+
+env:
+  REPO_ID: tencent/Hunyuan3D-2mini
+  TURBO: hunyuan3d-dit-v2-mini-turbo
+  TURBO_VAE: hunyuan3d-vae-v2-mini-turbo
+  TEST_TAG: turbo-portable-test
+  NPU_TAG: hunyuan-mini-turbo512-v1
+  TAG: hunyuan-mini-turbo512-cpu-gpu-v1
+  GPU_LIB: https://github.com/israel0548502744-blip/clayra/releases/download/webgpu-ep-android-1.29.0/libonnxruntime_providers_webgpu_linux.so
+  BITS: "8"
+  BLOCK: "32"
+  HN_LATENTS: "512"
+  HN_DINO_SIZE: "518"
+  HN_QUERY_CHUNK: "16384"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" onnx==1.17.0 onnxruntime==1.29.0 transformers==4.46.3 huggingface_hub safetensors pyyaml scipy pillow scikit-image trimesh rtree
+          sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary | grep -E "deviceName|driverInfo" || true
+          mkdir -p ~/w/gpu && curl -fsSL -o ~/w/gpu/libonnxruntime_providers_webgpu.so "$GPU_LIB"
+          echo "TURBO_GPU_LIB=$HOME/w/gpu/libonnxruntime_providers_webgpu.so" >> "$GITHUB_ENV"
+      - name: The app's own GPU check
+        run: python convert/turbo_portable.py --self-check /tmp/check gpu
+      - name: Weights
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -c "import os; from huggingface_hub import snapshot_download; t=os.environ['TURBO']; v=os.environ['TURBO_VAE']; snapshot_download(os.environ['REPO_ID'], local_dir=os.path.expanduser('~/w/weights'), allow_patterns=[f'{t}/config.yaml', f'{t}/model.fp16.safetensors', f'{v}/config.yaml', f'{v}/model.fp16.safetensors'])"
+          cd ~/w && gh release download "$TEST_TAG" -R "$GITHUB_REPOSITORY" -p ref.tar && tar xf ref.tar
+      - name: Write the pack
+        run: |
+          python convert/turbo_portable.py --weights ~/w/weights --out ~/w/pack --bits $BITS --block $BLOCK --chunk 16384 | grep -v '^[ {}]'
+          ls -la ~/w/pack; du -sh ~/w/pack
+      - name: Whole runs on the CPU
+        run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor cpu --name final_cpu --out ~/w/out
+      - name: Whole runs on the GPU engine (software Vulkan)
+        run: python convert/portable_check.py run --weights ~/w/weights --ref ~/w/ref --pack ~/w/pack --flavor gpu --name final_gpu_lavapipe --pictures 2 --mesh --out ~/w/out
+      - name: Publish the pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd ~/w/pack
+          for f in LICENSE THIRD_PARTY_NOTICE Notice; do gh release download "$NPU_TAG" -R "$GITHUB_REPOSITORY" -p "hunyuan_$f.txt" --clobber; done
+          python - <<'PY'
+          s = open("hunyuan_Notice.txt", encoding="utf-8").read()
+          old = [l for l in s.splitlines() if l.startswith("Modified files:")]
+          assert len(old) == 1
+          new = ("Modified files: every hn_* file in this pack was converted from the Hunyuan3D-2mini-Turbo weights (hunyuan3d-dit-v2-mini-turbo, "
+                 "hunyuan3d-vae-v2-mini-turbo) by the Clayra project: split into parts, rewritten as ONNX graphs for ordinary processors (CPU) and "
+                 "graphics processors (GPU), weights quantized to fewer bits, a 512-token shape latent and a 518-pixel picture. "
+                 "Powered by Tencent Hunyuan. Tencent is not affiliated with, and does not sponsor or endorse, Clayra.")
+          open("hunyuan_Notice.txt", "w", encoding="utf-8").write(s.replace(old[0], new))
+          PY
+          cat hunyuan_Notice.txt; ls -la
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --latest=false --title "Hunyuan3D-2mini Turbo for CPU and GPU (experimental)" \
+            --notes "Hunyuan3D-2mini-Turbo (5 steps, 512 latents, image encoder at 518) as ONNX graphs for any phone's CPU or GPU, for the Clayra app. Tencent Hunyuan 3D 2.0 Community License (see hunyuan_LICENSE.txt and hunyuan_Notice.txt): not for use in the EU, UK or South Korea."
+          gh release upload "$TAG" ./* -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TEST_TAG" ~/w/out/*.json ~/w/out/*.png -R "$GITHUB_REPOSITORY" --clobber

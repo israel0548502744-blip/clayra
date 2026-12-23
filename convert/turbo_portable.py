@@ -436,9 +436,12 @@ def session(folder, name, flavor, threads=0, profile=None):
     if "WebGpuExecutionProvider" in ort.get_available_providers():      # the onnxruntime-webgpu wheel
         return ort.InferenceSession(path, so, providers=["WebGpuExecutionProvider"])
     if not _gpu:
-        import onnxruntime_ep_webgpu as wg
-        ort.register_execution_provider_library("webgpu", wg.get_library_path())
-        dev = [d for d in ort.get_ep_devices() if d.ep_name == wg.get_ep_name()]
+        lib = os.environ.get("TURBO_GPU_LIB")       # built by webgpu-ep-android.yml, as the app's own
+        if not lib:
+            import onnxruntime_ep_webgpu as wg
+            lib = wg.get_library_path()
+        ort.register_execution_provider_library("webgpu", lib)
+        dev = [d for d in ort.get_ep_devices() if "webgpu" in d.ep_name.lower()]
         if not dev:
             raise SystemExit("no GPU device (a software Vulkan driver such as lavapipe is enough)")
         _gpu["dev"] = dev[0]
@@ -540,7 +543,66 @@ def check(pipe, folder, flavors, chunk):
         raise SystemExit("a graph differs from PyTorch")
 
 
+# The app's own check of a phone's GPU before Turbo runs on it (TurboProcessor.kt, GpuRuntime.check).
+CHECK_TOKENS, CHECK_WIDTH, CHECK_LIMITS = 700, 64, (0.01, 0.02, 0.03)      # limits: attention, all of it, packed products
+
+
+def self_check(out, bits=8, block=32):
+    """turbo_check_cpu.onnx / turbo_check_gpu.onnx: one small graph with every kind of step the parts have,
+    random weights inside the file. 700 tokens: attention over several tiles, where a GPU went wrong."""
+    class Whole(Graph):
+        def const(self, name, arr, external=True):
+            return super().const(name, arr, external=False)
+
+    rng, w, heads, packed = np.random.default_rng(7), 128, 4, {}
+
+    def mat(k, n):
+        return (rng.standard_normal((k, n)) / np.sqrt(k)).astype(np.float32)
+
+    ws = {"in": mat(CHECK_WIDTH, w), "q": mat(w, w), "k": mat(w, w), "v": mat(w, w), "o": mat(w, w), "up": mat(w, 4 * w),
+          "down": mat(2 * w, w), "out": mat(w, CHECK_WIDTH)}
+    vec = {k: (rng.standard_normal(w) * 0.3).astype(np.float32) for k in ("b", "shift", "scale")}
+    os.makedirs(out, exist_ok=True)
+    for flavor in FLAVORS:
+        g = Whole(None, flavor, 0, block, packed)
+        x = g.linear(g.input("x", [1, CHECK_TOKENS, CHECK_WIDTH]), "in", ws["in"])
+        for i in range(2):
+            h = g.modulate(g.norm(x, f"n{i}", w), g.const("shift", vec["shift"]), g.const("scale", vec["scale"]))
+            q, k = (g.per_head(g.linear(h, n, ws[n], vec["b"]), heads, w // heads,
+                               lambda y, n=n: g.rms(y, "rms_" + n, np.full(w // heads, 1.6, np.float32))) for n in "qk")
+            att = g.attention(q, k, g.linear(h, "v", ws["v"]), heads)
+            if i == 0:
+                g.output("attention", att, [1, CHECK_TOKENS, w])
+            x = g.op("Add", [x, g.linear(att, "o", ws["o"])])
+            a, b, c, d = g.split(g.linear(g.norm(x, f"m{i}", w, vec["b"] + 1, vec["shift"]), "up", ws["up"]), [w] * 4)
+            y = g.op("Concat", [g.op("Mul", [g.silu(a), b]),
+                                g.op("Add", [g.op("Gelu", [c], MS), g.op("FastGelu", [d], MS)])], axis=-1)
+            x = g.op("Add", [x, g.linear(y, "down", ws["down"])])
+        g.output("y", g.linear(x, "out", ws["out"]), [1, CHECK_TOKENS, CHECK_WIDTH])
+        # The packed products round the activations too, each engine its own way: on their own, with their own limit.
+        g.bits = bits
+        h = g.linear(g.linear(g.op("Identity", [x]), "packed1", ws["q"], vec["b"]), "packed2", ws["k"])
+        g.output("z", h, [1, CHECK_TOKENS, w])
+        g.save(os.path.join(out, f"turbo_check_{flavor}.onnx"))
+
+
+def run_self_check(folder):
+    i = np.arange(CHECK_TOKENS * CHECK_WIDTH)
+    x = np.sin(i * 0.7310585 + (i // CHECK_WIDTH) * 0.137).astype(np.float32).reshape(1, CHECK_TOKENS, CHECK_WIDTH)
+    cpu, gpu = (session(folder, "turbo_check", f).run(None, {"x": x}) for f in ("cpu", "gpu"))
+    e = [rel(a, b) for a, b in zip(gpu, cpu)]
+    print("self check, GPU against CPU: " + ", ".join(f"{x:.1e} (limit {m})" for x, m in zip(e, CHECK_LIMITS)), flush=True)
+    if not all(x < m for x, m in zip(e, CHECK_LIMITS)):
+        raise SystemExit("the GPU gets the self check wrong")
+
+
 def main():
+    if "--self-check" in sys.argv:      # writes the app's two asset files, and with "gpu" after the folder runs them
+        i = sys.argv.index("--self-check")
+        self_check(sys.argv[i + 1])
+        if sys.argv[i + 2:] == ["gpu"]:
+            run_self_check(sys.argv[i + 1])
+        return
     ap = argparse.ArgumentParser()
     ap.add_argument("--weights")
     ap.add_argument("--variant", default="hunyuan3d-dit-v2-mini-turbo")

@@ -5,10 +5,8 @@ name: Turbo for the CPU and the GPU (convert, measure, publish)
 # turbo-portable-gpu.yml. LICENSE: Tencent Hunyuan 3D 2.0 Community License (not valid in the EU, UK and
 # South Korea); the license, the Notice and the change notice go with the pack.
 on:
+  # Ran on Dec 23, 2026 (results in the release turbo-portable-test); by hand from here on.
   workflow_dispatch:
-  push:
-    branches: ["turbo-cpu-gpu"]
-    paths: ["convert/turbo_portable.py", "convert/portable_check.py", ".github/workflows/turbo-portable.yml"]
 
 permissions:
   contents: write
