@@ -28,8 +28,12 @@ class PrintReport(
     val baseCutMm: Float = 0f,        // how much was cut off the bottom for a flat base
 )
 
-/** A print-ready copy of a mesh: millimetres, Z up, standing on z = 0, centred on x/y. */
-class PrintModel(val mesh: Mesh, val report: PrintReport, val thickness: FloatArray)
+/**
+ * A print-ready copy of a mesh: millimetres, Z up, standing on z = 0, centred on x/y. [source]:
+ * for each of its vertices, the nearest vertex of the mesh it was made from (-1: none), so colours
+ * changed later (filaments) can be carried over without checking the model again.
+ */
+class PrintModel(val mesh: Mesh, val report: PrintReport, val thickness: FloatArray, val source: IntArray = IntArray(0))
 
 /**
  * Turns a reconstructed mesh into something a slicer accepts: removes degenerate triangles and
@@ -119,9 +123,11 @@ object Printability {
         // Judge the result the way a slicer reads an STL: vertices merged by position.
         val edges = countEdges(weld(out, tris))
         // Colours from the nearest original vertex (repairs and the cut add or move vertices).
-        val colors = transferColors(src, out) { x, y, z, o ->
+        val source = nearestSource(src, out) { x, y, z, o ->
             o[0] = (x - cx) * s; o[1] = (-z - cy) * s; o[2] = (y - lo[2]) * s - cut
         }
+        val colors = FloatArray(out.size) { 0.8f }
+        if (src.colors.size >= src.vertexCount * 3) for (v in source.indices) if (source[v] >= 0) System.arraycopy(src.colors, source[v] * 3, colors, v * 3, 3)
         val mesh = Mesh(out, normals, colors, tris)
         val thickness = wallThickness(mesh)
         val sampled = thickness.filter { it.isFinite() }.sorted()
@@ -131,14 +137,14 @@ object Printability {
         val report = PrintReport(size, degenerate, floaters, nmBefore, edges.nonManifold, filled.holes, edges.open,
             edges.open == 0 && edges.nonManifold == 0 && edges.misoriented == 0,
             abs(signedVolume(out, tris)) / 1000.0, minWall, thin, tris.size / 3, cut)
-        return PrintModel(mesh, report, thickness)
+        return PrintModel(mesh, report, thickness, source)
     }
 
     /**
-     * Per-vertex colours for [out] (print space) taken from the nearest vertex of [src], whose
-     * positions [toPrint] maps into print space. Uses a uniform grid; grey where nothing is near.
+     * For each vertex of [out] (print space) the nearest vertex of [src], whose positions
+     * [toPrint] maps into print space (-1 where nothing is near). Uses a uniform grid.
      */
-    private fun transferColors(src: Mesh, out: FloatArray, toPrint: (Float, Float, Float, FloatArray) -> Unit): FloatArray {
+    private fun nearestSource(src: Mesh, out: FloatArray, toPrint: (Float, Float, Float, FloatArray) -> Unit): IntArray {
         val n = src.vertexCount
         val sp = FloatArray(n * 3); val t = FloatArray(3)
         for (v in 0 until n) {
@@ -156,7 +162,7 @@ object Printability {
             next[v] = grid[kk] ?: -1
             grid[kk] = v
         }
-        val colors = FloatArray(out.size) { 0.8f }
+        val source = IntArray(out.size / 3) { -1 }
         for (v in 0 until out.size / 3) {
             val x = out[v * 3]; val y = out[v * 3 + 1]; val z = out[v * 3 + 2]
             val i0 = ci(x); val j0 = ci(y); val l0 = ci(z)
@@ -174,9 +180,9 @@ object Printability {
                 }
                 if (best >= 0) break
             }
-            if (best >= 0) System.arraycopy(src.colors, best * 3, colors, v * 3, 3)
+            source[v] = best
         }
-        return colors
+        return source
     }
 
     // ---------------------------------------------------------------- topology
@@ -731,8 +737,21 @@ object Printability {
         return Mesh(out, nor, col, m.indices)
     }
 
-    /** 3MF (the slicers' native format): a ZIP with the mesh in millimetres. */
-    fun write3mf(m: Mesh, out: OutputStream) {
+    /**
+     * 3MF (the slicers' native format): a ZIP with the mesh in millimetres.
+     *
+     * With [palette] (sRGB 0..1, three per filament) and [labels] (filament of each triangle), the
+     * colours go in three ways at once, since each slicer reads a different one:
+     * - core spec: a `basematerials` group (one `base` per filament, `displaycolor`), the object's
+     *   default `pid`/`pindex` = filament 1 and `p1` on every other triangle. 3D viewers and
+     *   Bambu Studio 2.5+ (its "standard 3MF colour" import) read this.
+     * - `paint_color` per triangle: Bambu Studio's and OrcaSlicer's own multi-material painting
+     *   (Bambu skips its standard-colour import when painting is present, so the two never clash).
+     * - `slic3rpe:mmu_segmentation`: the same painting under PrusaSlicer's name.
+     * Unpainted triangles print with filament 1 (the most used one), so they carry no paint.
+     */
+    fun write3mf(m: Mesh, out: OutputStream, palette: FloatArray? = null, labels: IntArray? = null) {
+        val colored = palette != null && labels != null && labels.size == m.triangleCount && palette.size >= 3
         val zip = ZipOutputStream(out)
         fun entry(name: String, text: String) {
             zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray(Charsets.UTF_8)); zip.closeEntry()
@@ -744,19 +763,81 @@ object Printability {
         zip.putNextEntry(ZipEntry("3D/3dmodel.model"))
         val w = zip.bufferedWriter(Charsets.UTF_8)
         w.write("""<?xml version="1.0" encoding="UTF-8"?>""" + "\n")
-        w.write("""<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">""")
-        w.write("""<metadata name="Application">TripoSR mobile</metadata><resources><object id="1" type="model"><mesh><vertices>""")
+        w.write("""<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"""")
+        if (colored) w.write(""" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"""")
+        w.write(">")
+        w.write("""<metadata name="Application">TripoSR mobile</metadata>""")
+        val k = if (colored) palette!!.size / 3 else 0
+        if (colored) {
+            val list = (0 until k).joinToString(" ") { Filaments.hexOf(palette!!, it) }
+            w.write("""<metadata name="Description">Filaments 1-$k: $list</metadata>""")
+        }
+        w.write("<resources>")
+        if (colored) {
+            w.write("""<basematerials id="2">""")
+            for (i in 0 until k) w.write("""<base name="Filament ${i + 1}" displaycolor="${Filaments.hexOf(palette!!, i)}"/>""")
+            w.write("</basematerials>")
+            w.write("""<object id="1" type="model" pid="2" pindex="0"><mesh><vertices>""")
+        } else w.write("""<object id="1" type="model"><mesh><vertices>""")
         for (v in 0 until m.vertexCount) {
             w.write("<vertex x=\"${m.positions[v * 3]}\" y=\"${m.positions[v * 3 + 1]}\" z=\"${m.positions[v * 3 + 2]}\"/>")
         }
         w.write("</vertices><triangles>")
         for (t in 0 until m.triangleCount) {
-            w.write("<triangle v1=\"${m.indices[t * 3]}\" v2=\"${m.indices[t * 3 + 1]}\" v3=\"${m.indices[t * 3 + 2]}\"/>")
+            w.write("<triangle v1=\"${m.indices[t * 3]}\" v2=\"${m.indices[t * 3 + 1]}\" v3=\"${m.indices[t * 3 + 2]}\"")
+            val l = if (colored) labels!![t].coerceIn(0, k - 1) else 0
+            if (l > 0) {
+                val code = paintCode(l + 1)
+                w.write(" p1=\"$l\" paint_color=\"$code\" slic3rpe:mmu_segmentation=\"$code\"")
+            }
+            w.write("/>")
         }
         w.write("""</triangles></mesh></object></resources><build><item objectid="1"/></build></model>""")
         w.flush()
         zip.closeEntry()
         zip.finish()
         out.flush()
+    }
+
+    /**
+     * A whole (unsplit) triangle painted with extruder [state] (1-based; 0 = unpainted) in the
+     * slicers' TriangleSelector string: the bits of one leaf, 4 to a hex digit, last digit first.
+     * Two bits of split sides (0), then the state in two bits, or 0b11 and (state - 3) in the next
+     * four. So 1 is "4", 2 is "8", 3 is "0C", 4 is "1C" ... 16 is "DC".
+     */
+    fun paintCode(state: Int): String {
+        require(state in 0..16)
+        return when {
+            state == 0 -> ""
+            state < 3 -> (state shl 2).toString(16).uppercase()
+            else -> (state - 3).toString(16).uppercase() + "C"
+        }
+    }
+
+    /**
+     * The filament of each triangle of [pm] (a print copy of a mesh) when that mesh's vertices
+     * are painted [colors] (each exactly one of [palette]'s): through [PrintModel.source], the
+     * nearest palette entry, then the label most of the triangle's corners have.
+     */
+    fun filamentLabels(pm: PrintModel, colors: FloatArray, palette: FloatArray): IntArray {
+        val k = palette.size / 3
+        val m = pm.mesh
+        val vl = IntArray(m.vertexCount) { v ->
+            val s = pm.source.getOrElse(v) { -1 }
+            if (s < 0 || s * 3 + 2 >= colors.size) 0 else {
+                var best = 0; var bd = Float.MAX_VALUE
+                for (i in 0 until k) {
+                    var d = 0f
+                    for (c in 0..2) { val e = colors[s * 3 + c] - palette[i * 3 + c]; d += e * e }
+                    if (d < bd) { bd = d; best = i }
+                }
+                best
+            }
+        }
+        val idx = m.indices
+        return IntArray(m.triangleCount) { t ->
+            val a = vl[idx[t * 3]]; val b = vl[idx[t * 3 + 1]]; val c = vl[idx[t * 3 + 2]]
+            if (b == c) b else a
+        }
     }
 }

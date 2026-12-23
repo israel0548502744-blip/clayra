@@ -144,8 +144,16 @@ fun ResultScreen() {
         return
     }
     // TripoSG's colors are a guess from one picture (the back and sides are filled in), so its
-    // models open plain; the "color" button shows the guess. Every other model opens in color.
-    var colors by remember(project.id) { mutableStateOf(project.group != "sg") }
+    // models open plain; the "color" button shows the guess. Every other model (Hunyuan's too,
+    // painted the same way from the picture) opens in color.
+    var colors by remember(project.id) {
+        mutableStateOf(project.group != "sg" || com.triposr.mobile.Generator.ofKind(project.kind).let { it != null && it != com.triposr.mobile.Generator.TRIPOSG })
+    }
+    // Multi-colour printing: the model reduced to a few filaments (FilamentCard), shown and exported as 3MF.
+    var filamentCount by remember(mesh) { mutableStateOf(0) }
+    var filamentMesh by remember(mesh) { mutableStateOf<Mesh?>(null) }
+    var filamentPick by remember(mesh) { mutableStateOf<FilamentPick?>(null) }
+    var filamentWorking by remember(mesh) { mutableStateOf(false) }
     var wire by remember { mutableStateOf(false) }
     var light by remember { mutableStateOf(true) }
     var grid by remember { mutableStateOf(true) }
@@ -240,8 +248,17 @@ fun ResultScreen() {
         return r
     }
 
+    /** What a format exports: 3MF carries the filaments when the colours were reduced for printing
+     *  (on the lighter copy too, each vertex snapped to the nearest filament). */
+    fun exportSource(fmt: ExportFormat): Mesh? {
+        val src = exportMesh ?: return null
+        val fm = filamentMesh ?: return src
+        if (fmt != ExportFormat.THREE_MF) return src
+        return if (src === mesh) fm else com.triposr.mobile.Filaments.snapped(src, fm.filaments ?: return src)
+    }
+
     fun export(fmt: ExportFormat = format, action: (android.net.Uri) -> Unit) {
-        val src = exportMesh ?: return Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
+        val src = exportSource(fmt) ?: return Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
         busy = true
         scope.launch {
             try {
@@ -304,7 +321,7 @@ fun ResultScreen() {
                     } },
                     modifier = Modifier.fillMaxSize(),
                     update = { v ->
-                        v.setMesh(if (showThin) thinPreview ?: mesh else mesh)
+                        v.setMesh(if (showThin) thinPreview ?: mesh else filamentMesh ?: mesh)
                         v.setOptions(colors, wire, light, grid, rotate)
                         if (clean != null) { v.tool = tool; v.brushPx = brush; v.through = through; v.strength = strength }
                     },
@@ -567,6 +584,27 @@ fun ResultScreen() {
                 onExport = { f, open -> export(f) { if (open) openIn(ctx, it, f) else Actions.share(ctx, it, f) } },
                 pitchDeg = remember(project.id) { CaptureTilt.load(project.dir(ctx)) },
                 onParts = { showThin = false; thinPreview = null; partsOpen = true })
+            FilamentCard(filamentCount, filamentPick, filamentWorking, enabled = !busy) { n ->
+                filamentCount = n
+                if (n == 0) { filamentMesh = null; filamentPick = null; return@FilamentCard }
+                filamentWorking = true
+                val base = mesh
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.Default) {
+                            val r = com.triposr.mobile.Filaments.reduce(base, n)
+                            com.triposr.mobile.Filaments.applied(base, r) to FilamentPick(r.count, r.palette, r.shares())
+                        }
+                    }.onSuccess { (m, p) ->
+                        // Only if still wanted: another count may have been picked meanwhile.
+                        if (filamentCount == n && AppState.mesh === base) { filamentMesh = m; filamentPick = p; colors = true; showThin = false }
+                    }.onFailure {
+                        CrashLog.error("filaments", it); filamentCount = 0
+                        Actions.toast(ctx, tr("צמצום הצבעים נכשל: {0}", it.message))
+                    }
+                    filamentWorking = false
+                }
+            }
 
                 }
                 else -> {
@@ -578,7 +616,8 @@ fun ResultScreen() {
                     ExportFormat.OBJ_ZIP -> tr("ZIP עם OBJ, MTL ו-PNG: הטקסטורה החדה ל-Blender ו-MeshLab")
                     ExportFormat.OBJ -> tr("Blender, Maya ותוכנות עריכה (צבע לכל קודקוד, בלי הטקסטורה)")
                     ExportFormat.STL -> tr("להדפסה: מתוקן, במילימטרים, עומד על הבסיס (בלי צבע)")
-                    ExportFormat.THREE_MF -> tr("הפורמט של תוכנות ההדפסה: מתוקן, במילימטרים, עומד על הבסיס")
+                    ExportFormat.THREE_MF -> if (filamentMesh != null) tr("הפורמט של תוכנות ההדפסה, עם {0} צבעי פילמנט (לשונית בדיקה): מתוקן, במילימטרים, עומד על הבסיס", filamentPick?.count ?: filamentCount)
+                        else tr("הפורמט של תוכנות ההדפסה: מתוקן, במילימטרים, עומד על הבסיס")
                     ExportFormat.SVG -> tr("לחותך לייזר, ויניל או Cricut: קו חיתוך אדום וחלקים בולטים בשחור לחריטה, במילימטרים")
                     ExportFormat.WRL -> tr("הדפסה בצבע מלא (שירותי הדפסה, מדפסות צבע): מתוקן, במילימטרים, עם הצבעים")
                     ExportFormat.PLY -> tr("סריקות ו-MeshLab, צבע לכל קודקוד (בלי הטקסטורה)")
@@ -590,7 +629,7 @@ fun ResultScreen() {
                         export { Actions.share(ctx, it, format) }
                     }
                     SoftButton(tr("שמור"), Modifier.weight(0.8f), Icons.Rounded.Download, enabled = !busy) {
-                        val src = exportMesh ?: return@SoftButton Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
+                        val src = exportSource(format) ?: return@SoftButton Actions.toast(ctx, tr("מפשט את המודל לייצוא, עוד רגע…"))
                         busy = true
                         scope.launch {
                             try {

@@ -157,6 +157,18 @@ class MeshColorTest {
         return ok.toFloat() / max(all, 1)
     }
 
+    /** Share of the vertices facing away from the photo (the back, never seen) whose painted colour is right. */
+    private fun backScore(mesh: Mesh, ph: Photo, colors: FloatArray): Float {
+        var ok = 0; var all = 0
+        val gt = FloatArray(3); val p = mesh.positions; val nr = mesh.normals; val t = ph.cam.toward
+        for (v in 0 until mesh.vertexCount) {
+            if (nr[v * 3] * t[0] + nr[v * 3 + 1] * t[1] + nr[v * 3 + 2] * t[2] > -0.3f) continue
+            truth(p[v * 3], p[v * 3 + 1], p[v * 3 + 2], gt); all++
+            if (close(colors, v * 3, gt)) ok++
+        }
+        return ok.toFloat() / max(all, 1)
+    }
+
     /**
      * Share of points on shown triangles (six inside each) whose color is right, from the texture
      * when [textured], else from the vertex colors blended across the triangle. [stripes] picks
@@ -200,9 +212,10 @@ class MeshColorTest {
         rows += ""
         rows += "Test figure: ${mesh.vertexCount} vertices, ${mesh.triangleCount} triangles. Photo: perspective, 768 px."
         rows += ""
-        rows += "| photo | old (level camera) | new (camera searched) |"
-        rows += "|---|---|---|"
+        rows += "| photo | old (level camera) | new (camera searched) | back (never seen), new |"
+        rows += "|---|---|---|---|"
         val scores = HashMap<String, Pair<Float, Float>>()
+        val backs = HashMap<String, Float>()
         val changed = figure(changed = true)
         for ((name, el, other) in listOf(Triple("level", 0f, false), Triple("15° above", 15f, false),
             Triple("model differs, level", 0f, true), Triple("model differs, 15° above", 15f, true))) {
@@ -214,9 +227,12 @@ class MeshColorTest {
             val ph = Photo(shot.bitmap, photograph(mesh, cam).zbuf, cam)
             if (name == "15° above") ph.bitmap.compress(Bitmap.CompressFormat.PNG, 100, File(out, "color_photo.png").outputStream())
             val old = vertexScore(mesh, ph, MeshColor.paint(mesh, ph.bitmap, search = false))
-            val new = vertexScore(mesh, ph, MeshColor.paint(mesh, ph.bitmap))
+            val painted = MeshColor.paint(mesh, ph.bitmap)
+            val new = vertexScore(mesh, ph, painted)
             scores[name] = old to new
-            rows += "| %s | %.1f%% | %.1f%% |".format(name, old * 100, new * 100)
+            val back = backScore(mesh, ph, painted)
+            if (!other) backs[name] = back
+            rows += "| %s | %.1f%% | %.1f%% | %.1f%% |".format(name, old * 100, new * 100, back * 100)
         }
 
         // The texture, from the photo taken from above.
@@ -243,5 +259,8 @@ class MeshColorTest {
         assertTrue("level, still right: %.3f".format(scores["level"]!!.second), scores["level"]!!.second > 0.93f)
         assertTrue("the texture keeps the stripes: texture %.3f, vertex colors %.3f".format(texStripes, vertStripes), texStripes > vertStripes + 0.15f && texStripes > 0.7f)
         assertTrue("the texture is right elsewhere too: %.3f".format(texRest), texRest > 0.93f)
+        // The back: the colour spread from the outline, plus the mirrored picture further back
+        // (72-74% right with the spread alone, measured before the mirror).
+        for ((name, b) in backs) assertTrue("$name: the back mostly right: %.3f".format(b), b > 0.75f)
     }
 }

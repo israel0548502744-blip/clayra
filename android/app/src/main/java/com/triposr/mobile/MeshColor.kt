@@ -34,6 +34,19 @@ object MeshColor {
     private const val KEEP_FRONT = 0.01f
     /** How much a surface must face the camera (cosine) for its pixel to be trusted. */
     private const val FACING = 0.35f
+    /** Grazing angles: below [FACE_LO] (cosine) the picture is not used, above [FACE_HI] fully;
+     *  in between it fades into the colour filled in from the surface around, so the stretched
+     *  pixels at the outline leave no hard seam or halo. */
+    private const val FACE_LO = 0.15f
+    private const val FACE_HI = 0.45f
+    /** The far back: at most this much of the picture's blurred colour at the mirrored point
+     *  (front to back), mixed into the colour spread from the outline, fading in with the
+     *  distance from the outline. Blurred, so regions carry over (a red shirt stays red at the
+     *  back) but fine prints don't. Measured on the test figure (MeshColorTest): back right
+     *  72-74% -> 76-78%; straight through without the mirror was worse from above. */
+    private const val BACK_MIX = 0.85f
+    /** Cells across the blurred picture. */
+    private const val LOW = 48
     /** Outline grid for the search and the bending. */
     private const val G = 128
     /** Depth grid for what the camera sees. */
@@ -79,6 +92,68 @@ object MeshColor {
                     if (n >= 0) { rgb[i] = rgb[n]; next[i] = true }
                 }
                 known = next
+            }
+        }
+
+        /** The picture averaged over [LOW] x [LOW] cells of the object's box and blurred, for the back. */
+        private val low: FloatArray by lazy {
+            val g = FloatArray(LOW * LOW * 3); val cnt = FloatArray(LOW * LOW)
+            val bw = (x1 - x0 + 1).toFloat(); val bh = (y1 - y0 + 1).toFloat()
+            for (y in y0..y1) for (x in x0..x1) {
+                val i = y * w + x
+                if (!opaque[i]) continue
+                val cx = ((x - x0) / bw * LOW).toInt().coerceIn(0, LOW - 1); val cy = ((y - y0) / bh * LOW).toInt().coerceIn(0, LOW - 1)
+                val c = cy * LOW + cx; val p = rgb[i]
+                g[c * 3] += ((p shr 16) and 0xFF) / 255f; g[c * 3 + 1] += ((p shr 8) and 0xFF) / 255f; g[c * 3 + 2] += (p and 0xFF) / 255f
+                cnt[c]++
+            }
+            var known = BooleanArray(LOW * LOW) { cnt[it] > 0f }
+            for (c in 0 until LOW * LOW) if (known[c]) for (k in 0..2) g[c * 3 + k] /= cnt[c]
+            // Empty cells (outside the outline) take their neighbours' colour, ring by ring.
+            repeat(LOW) {
+                if (known.all { it }) return@repeat
+                val next = known.copyOf()
+                for (c in 0 until LOW * LOW) {
+                    if (known[c]) continue
+                    val x = c % LOW; val y = c / LOW
+                    var n = 0; val sum = FloatArray(3)
+                    for ((dx, dy) in arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
+                        val nx = x + dx; val ny = y + dy
+                        if (nx !in 0 until LOW || ny !in 0 until LOW || !known[ny * LOW + nx]) continue
+                        for (k in 0..2) sum[k] += g[(ny * LOW + nx) * 3 + k]; n++
+                    }
+                    if (n > 0) { for (k in 0..2) g[c * 3 + k] = sum[k] / n; next[c] = true }
+                }
+                known = next
+            }
+            // Blur: one 3x3 box pass (with the cells' own averaging, enough to lose prints and faces).
+            val t = FloatArray(g.size)
+            repeat(1) {
+                for (y in 0 until LOW) for (x in 0 until LOW) for (k in 0..2) {
+                    var sum = 0f; var n = 0
+                    for (dy in -1..1) for (dx in -1..1) {
+                        val nx = x + dx; val ny = y + dy
+                        if (nx in 0 until LOW && ny in 0 until LOW) { sum += g[(ny * LOW + nx) * 3 + k]; n++ }
+                    }
+                    t[(y * LOW + x) * 3 + k] = sum / n
+                }
+                System.arraycopy(t, 0, g, 0, g.size)
+            }
+            g
+        }
+
+        /** The blurred color at (u, v), 0..1 across the object's box, into out[at..at+2]. */
+        fun sampleLow(u: Float, v: Float, out: FloatArray, at: Int) {
+            val g = low
+            val fx = (u.coerceIn(0f, 1f) * LOW - 0.5f).coerceIn(0f, LOW - 1f)
+            val fy = (v.coerceIn(0f, 1f) * LOW - 0.5f).coerceIn(0f, LOW - 1f)
+            val ix = fx.toInt().coerceAtMost(LOW - 2).coerceAtLeast(0); val iy = fy.toInt().coerceAtMost(LOW - 2).coerceAtLeast(0)
+            val ax = (fx - ix).coerceIn(0f, 1f); val ay = (fy - iy).coerceIn(0f, 1f)
+            for (k in 0..2) {
+                val c00 = g[(iy * LOW + ix) * 3 + k]; val c10 = g[(iy * LOW + ix + 1) * 3 + k]
+                val c01 = g[((iy + 1) * LOW + ix) * 3 + k]; val c11 = g[((iy + 1) * LOW + ix + 1) * 3 + k]
+                val top = c00 + ax * (c10 - c00); val bot = c01 + ax * (c11 - c01)
+                out[at + k] = top + ay * (bot - top)
             }
         }
 
@@ -236,6 +311,50 @@ object MeshColor {
             return cam.d(x, y, z) >= near - eps
         }
 
+        /**
+         * How much to trust the picture at the point ([x], [y], [z]) facing ([nx], [ny], [nz]):
+         * 0 where the camera does not see it or sees it edge-on, 1 face-on, a smooth fade between.
+         */
+        fun weight(x: Float, y: Float, z: Float, nx: Float, ny: Float, nz: Float): Float {
+            val d = cam.dir
+            val c = nx * d[0] + ny * d[1] + nz * d[2]
+            if (c <= FACE_LO) return 0f
+            frame.uv(x, y, z, m)
+            val cx = (m[0] * Z).toInt(); val cy = (m[1] * Z).toInt()
+            var near = -Float.MAX_VALUE
+            for (oy in -1..1) for (ox in -1..1) {
+                val px = cx + ox; val py = cy + oy
+                if (px in 0 until Z && py in 0 until Z) near = max(near, zbuf[py * Z + px])
+            }
+            if (cam.d(x, y, z) < near - eps) return 0f
+            val t = ((c - FACE_LO) / (FACE_HI - FACE_LO)).coerceIn(0f, 1f)
+            return t * t * (3f - 2f * t)
+        }
+
+        /** Middle of the mesh's box, for the mirror. */
+        private val mid: FloatArray by lazy {
+            val lo = FloatArray(3) { Float.MAX_VALUE }; val hi = FloatArray(3) { -Float.MAX_VALUE }
+            val p = mesh.positions
+            for (i in 0 until mesh.vertexCount) for (k in 0..2) { lo[k] = min(lo[k], p[i * 3 + k]); hi[k] = max(hi[k], p[i * 3 + k]) }
+            FloatArray(3) { (lo[it] + hi[it]) / 2 }
+        }
+
+        /**
+         * The blurred picture at the point mirrored front to back: across the upright plane
+         * through the middle of the mesh, square to the camera's direction around the up axis.
+         */
+        fun sampleLow(x: Float, y: Float, z: Float, out: FloatArray, at: Int) {
+            val d = cam.dir
+            val hl = sqrt(d[0] * d[0] + d[2] * d[2]).coerceAtLeast(1e-6f)
+            val hx = d[0] / hl; val hz = d[2] / hl
+            val s = 2f * ((x - mid[0]) * hx + (z - mid[2]) * hz)
+            frame.uv(x - s * hx, y, z - s * hz, m)
+            picture.sampleLow(m[0], m[1], out, at)
+        }
+
+        /** Whether there is a back picture. */
+        val hasBack get() = back != null
+
         /** Whether the point is behind (hidden from the camera), for the back picture. */
         private fun hidden(x: Float, y: Float, z: Float): Boolean {
             frame.uv(x, y, z, m)
@@ -261,9 +380,12 @@ object MeshColor {
 
     /**
      * Finds the camera for [mesh] seen in [front]. [search] false keeps a level, far camera (only
-     * the direction around the up axis is searched), as before.
+     * the direction around the up axis is searched), as before. [known]: the model faces the
+     * camera (Hunyuan makes it from a front view), so only the camera's height and distance are
+     * searched, never its direction around the up axis: round shapes look alike from every side,
+     * and a guessed side turned the painting sideways (MeshColorProjectionTest).
      */
-    fun project(mesh: Mesh, front: Bitmap, back: Bitmap? = null, search: Boolean = true): Projection {
+    fun project(mesh: Mesh, front: Bitmap, back: Bitmap? = null, search: Boolean = true, known: Boolean = false): Projection {
         val pic = Picture(front)
         val target = pic.outline(G)
         // The outline needs only part of a dense mesh's vertices.
@@ -276,17 +398,18 @@ object MeshColor {
         fun worth(c: Cam) = score(c) - if (c.el == 0f && c.dist == 0f) 0f else 0.01f
 
         var best = Cam(0f, 0f)
-        for (k in 1 until VIEWS) { val c = Cam(k * 360f / VIEWS, 0f); if (score(c) > score(best)) best = c }
+        if (!known) for (k in 1 until VIEWS) { val c = Cam(k * 360f / VIEWS, 0f); if (score(c) > score(best)) best = c }
+        val turns = if (known) floatArrayOf(0f) else floatArrayOf(-15f, -7.5f, 0f, 7.5f, 15f)
         if (search) {
             val around = setOf(best.az, 0f)
-            for (az0 in around) for (daz in floatArrayOf(-15f, -7.5f, 0f, 7.5f, 15f))
+            for (az0 in around) for (daz in turns)
                 for (el in floatArrayOf(0f, 10f, 20f, 30f)) for (d in floatArrayOf(0f, 8f, 5f, 3.5f, 2.5f)) {
                     val c = Cam(az0 + daz, el, d)
                     if (worth(c) > worth(best)) best = c
                 }
             // Finer, around the best.
             val b0 = best
-            for (daz in floatArrayOf(-5f, 0f, 5f)) for (del in floatArrayOf(-5f, 0f, 5f)) for (f in floatArrayOf(0.8f, 1f, 1.25f)) {
+            for (daz in if (known) floatArrayOf(0f) else floatArrayOf(-5f, 0f, 5f)) for (del in floatArrayOf(-5f, 0f, 5f)) for (f in floatArrayOf(0.8f, 1f, 1.25f)) {
                 val el = b0.el + del
                 if (el < 0f) continue
                 val c = Cam(b0.az + daz, el, b0.dist * f)
@@ -309,23 +432,40 @@ object MeshColor {
         paint(mesh, project(mesh, front, back, search))
 
     fun paint(mesh: Mesh, proj: Projection): FloatArray {
+        val t0 = System.nanoTime()
         val n = mesh.vertexCount
         val p = mesh.positions; val nrm = mesh.normals
         val out = FloatArray(n * 3)
         val sure = BooleanArray(n)
-        var seen = 0
+        // The picture's colour and how much it is trusted, for the vertices at grazing angles.
+        val wt = FloatArray(n)
+        val photo = FloatArray(n * 3)
+        var seen = 0; var faded = 0
         for (i in 0 until n) {
             val x = p[i * 3]; val y = p[i * 3 + 1]; val z = p[i * 3 + 2]
+            val w = if (nrm.size == n * 3) proj.weight(x, y, z, nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) else 0f
+            wt[i] = w
             when {
-                nrm.size == n * 3 && proj.sees(x, y, z, nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) -> {
-                    proj.sample(x, y, z, out, i * 3); sure[i] = true; seen++
-                }
+                w >= 0.5f -> { proj.sample(x, y, z, out, i * 3); sure[i] = true; seen++ }
                 proj.sampleBack(x, y, z, out, i * 3) -> sure[i] = true
                 else -> proj.sample(x, y, z, out, i * 3)  // kept only where nothing sure is connected
             }
+            if (w > 0f && w < 1f) { proj.sample(x, y, z, photo, i * 3); faded++ }
         }
-        spread(mesh, out, sure)
-        CrashLog.log("Mesh colors: ${seen * 100 / n.coerceAtLeast(1)}% of vertices seen face-on")
+        // The far back (no back picture): the blurred picture straight through, mixed in.
+        val low = if (proj.hasBack) null else FloatArray(n * 3).also { l ->
+            for (i in 0 until n) if (!sure[i]) proj.sampleLow(p[i * 3], p[i * 3 + 1], p[i * 3 + 2], l, i * 3)
+        }
+        spread(mesh, out, sure, low)
+        // Grazing angles: the picture fades into the filled-in colour (and the filled-in colour into the picture).
+        for (i in 0 until n) {
+            val w = wt[i]
+            if (w <= 0f || w >= 1f) continue
+            if (w >= 0.5f) continue  // trusted: it is one of the colours the fill starts from
+            for (k in 0..2) out[i * 3 + k] = out[i * 3 + k] + w * (photo[i * 3 + k] - out[i * 3 + k])
+        }
+        CrashLog.log("Mesh colors: ${seen * 100 / n.coerceAtLeast(1)}%% of vertices seen face-on, ${faded * 100 / n.coerceAtLeast(1)}%% faded, %.2fs"
+            .format(java.util.Locale.US, (System.nanoTime() - t0) / 1e9))
         return out
     }
 
@@ -357,7 +497,17 @@ object MeshColor {
                 nx += nrm[v] * wk; ny += nrm[v + 1] * wk; nz += nrm[v + 2] * wk
             }
             val l = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-6f)
-            if (proj.sees(x, y, z, nx / l, ny / l, nz / l)) { proj.sample(x, y, z, c, 0); face++ }
+            val wt = proj.weight(x, y, z, nx / l, ny / l, nz / l)
+            if (wt >= 1f) { proj.sample(x, y, z, c, 0); face++ }
+            else if (wt > 0f) {
+                // A slant: the picture faded into the vertex colours (already faded the same way).
+                proj.sample(x, y, z, c, 0)
+                for (k in 0..2) {
+                    val v = col[ids[0] * 3 + k] * w[0] + col[ids[1] * 3 + k] * w[1] + col[ids[2] * 3 + k] * w[2]
+                    c[k] = v + wt * (c[k] - v)
+                }
+                if (wt >= 0.5f) face++
+            }
             else if (!proj.sampleBack(x, y, z, c, 0)) for (k in 0..2) {
                 c[k] = col[ids[0] * 3 + k] * w[0] + col[ids[1] * 3 + k] * w[1] + col[ids[2] * 3 + k] * w[2]
             }
@@ -374,7 +524,7 @@ object MeshColor {
      * Gives every vertex that is not [sure] the color of the sure surface nearest to it along
      * the mesh: ring by ring outward from the painted part, then evened out.
      */
-    private fun spread(mesh: Mesh, rgb: FloatArray, sure: BooleanArray) {
+    private fun spread(mesh: Mesh, rgb: FloatArray, sure: BooleanArray, low: FloatArray? = null) {
         val n = mesh.vertexCount; val idx = mesh.indices
         if (sure.none { it } || sure.all { it }) return
         val start = IntArray(n + 1)
@@ -390,7 +540,11 @@ object MeshColor {
         val done = sure.copyOf()
         var front = IntList().also { r -> for (v in 0 until n) if (done[v]) r.add(v) }.toArray()
         val queued = BooleanArray(n)
+        // Rings from the painted part: how far back a vertex is.
+        val depth = if (low != null) IntArray(n) else null
+        var rings = 0
         while (front.isNotEmpty()) {
+            rings++
             val next = IntList()
             for (v in front) for (k in start[v] until start[v + 1]) {
                 val u = list[k]
@@ -407,7 +561,18 @@ object MeshColor {
                 if (c > 0) { rgb[u * 3] = r / c; rgb[u * 3 + 1] = g / c; rgb[u * 3 + 2] = b / c }
             }
             for (u in ring) done[u] = true
+            if (depth != null) for (u in ring) depth[u] = rings
             front = ring
+        }
+        // The far back: the blurred picture straight through mixed in, more the further back.
+        if (low != null && depth != null && rings > 1) {
+            val far = (rings - 1) * 0.6f
+            for (u in 0 until n) {
+                if (sure[u] || !done[u]) continue
+                val t = (depth[u] / far).coerceIn(0f, 1f)
+                val a = BACK_MIX * t * t * (3f - 2f * t)
+                for (k in 0..2) rgb[u * 3 + k] += a * (low[u * 3 + k] - rgb[u * 3 + k])
+            }
         }
         // Even out the filled part, so the rings leave no streaks.
         val f = IntList().also { l -> for (v in 0 until n) if (done[v] && !sure[v]) l.add(v) }.toArray()

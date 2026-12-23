@@ -160,7 +160,14 @@ object MeshTools {
         ExportFormat.OBJ -> mesh.writeObj(out)
         // Print formats get the repaired, millimetre-scaled, Z-up model.
         ExportFormat.STL -> writeStl(Printability.prepared(mesh).mesh, out)
-        ExportFormat.THREE_MF -> Printability.write3mf(Printability.prepared(mesh).mesh, out)
+        ExportFormat.THREE_MF -> {
+            // Reduced to filaments: the print copy of the mesh they were reduced from, coloured.
+            val palette = mesh.filaments; val base = mesh.filamentBase
+            if (palette != null && base != null) {
+                val pm = Printability.prepared(base)
+                Printability.write3mf(pm.mesh, out, palette, Printability.filamentLabels(pm, mesh.colors, palette))
+            } else Printability.write3mf(Printability.prepared(mesh).mesh, out)
+        }
         ExportFormat.WRL -> writeVrml(Printability.prepared(mesh).mesh, out)
         ExportFormat.SVG -> out.write(planSvg(mesh.plan!!).toByteArray())
         ExportFormat.PLY -> writePly(mesh, out)
