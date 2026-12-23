@@ -76,13 +76,13 @@ object ProcessorRules {
 /** The user's choice and what it comes to on this phone; Compose state, so the screens follow it. */
 object TurboProcessor {
     /** Null = automatic. */
-    var choice by mutableStateOf<Backend?>(null); private set
+    var choice by mutableStateOf<Backend?>(null); internal set
     /** What Turbo runs on now. The NPU until [init] has read the phone (as before this choice existed). */
-    var current by mutableStateOf(Backend.NPU); private set
+    var current by mutableStateOf(Backend.NPU); internal set
     /** This chip has Turbo's NPU graphs. */
-    var hasNpu by mutableStateOf(true); private set
+    var hasNpu by mutableStateOf(true); internal set
     /** The phone's Vulkan is new enough to try the GPU. */
-    var hasGpu by mutableStateOf(false); private set
+    var hasGpu by mutableStateOf(false); internal set
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 

@@ -198,6 +198,18 @@ class ScreenshotTest {
 
     @Test fun models() = shot("14_models", Screen.Models) { com.triposr.mobile.ui.ModelsScreen() }
 
+    /** Where Turbo runs: on a Snapdragon with its NPU pack, and on a phone without one. */
+    @Test fun modelsTurboProcessor() {
+        val t = TurboProcessor
+        for ((name, choice, now, npu) in listOf(listOf("snapdragon", null, Backend.NPU, true), listOf("other", Backend.GPU, Backend.GPU, false))) {
+            t.choice = choice as Backend?; t.current = now as Backend; t.hasNpu = npu as Boolean; t.hasGpu = true
+            shot("51_models_turbo_${name}") {
+                Box(Modifier.padding(20.dp)) { com.triposr.mobile.ui.Section { com.triposr.mobile.ui.TurboProcessorPicker() } }
+            }
+        }
+        t.choice = null; t.current = Backend.NPU; t.hasNpu = true; t.hasGpu = false
+    }
+
     /** The model advice for a strong, a mid-range and a basic phone. */
     @Test fun modelAdvice() {
         for ((name, advice) in listOf(
