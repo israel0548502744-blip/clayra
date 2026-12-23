@@ -464,6 +464,8 @@ class Portable:
         y = s.run(None, feeds)
         for k, v in (("open", t1 - t0), ("run", time.time() - t1)):
             self.times.setdefault((name, k), []).append(v)
+        if os.environ.get("TURBO_VERBOSE"):
+            print(f"{self.flavor} {name}: open {t1 - t0:.1f}s, run {time.time() - t1:.1f}s", flush=True)
         if self.keep:
             self.open[name] = s
         return dict(zip([o.name for o in s.get_outputs()], y))
@@ -535,7 +537,7 @@ def check(pipe, folder, flavors, chunk):
         q = -pipe.dec.query(kv, torch.from_numpy(eh.point_embed(pts[None], pipe.vcfg["num_freqs"])))[0, :, 0].numpy()
     ok = True
     for f in flavors:
-        p = Portable(pipe, folder, f)
+        p = Portable(pipe, folder, f, keep=False)
         e = {"cond": rel(p.encode(img), cond.numpy()), "velocity": rel(p.velocity(lat, 0.3, cond.numpy()), v),
              "kv": rel(p.kv(lat), kv.numpy()), "logits": rel(p.query(kv.numpy(), pts, chunk), q)}
         print(f"{f} against PyTorch, relative RMS error:", {k: f"{x:.1e}" for k, x in e.items()}, flush=True)

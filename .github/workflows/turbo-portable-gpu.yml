@@ -1,0 +1,56 @@
+name: Turbo's parts on the GPU engine against PyTorch
+
+# Every part of the pack once, on the real weights, on ONNX Runtime's GPU engine over a software Vulkan
+# driver: the numbers against PyTorch's float model. The short form of the whole run in turbo-portable-publish.yml.
+on:
+  push:
+    branches: ["turbo-cpu-gpu"]
+    paths: [".github/workflows/turbo-portable-gpu.yml"]
+
+permissions:
+  contents: read
+
+env:
+  TURBO_VERBOSE: "1"
+  REPO_ID: tencent/Hunyuan3D-2mini
+  TURBO: hunyuan3d-dit-v2-mini-turbo
+  TURBO_VAE: hunyuan3d-vae-v2-mini-turbo
+  TEST_TAG: turbo-portable-test
+  NPU_TAG: hunyuan-mini-turbo512-v1
+  TAG: hunyuan-mini-turbo512-cpu-gpu-v1
+  GPU_LIB: https://github.com/israel0548502744-blip/clayra/releases/download/webgpu-ep-android-1.29.0/libonnxruntime_providers_webgpu_linux.so
+  BITS: "8"
+  BLOCK: "32"
+  HN_LATENTS: "512"
+  HN_DINO_SIZE: "518"
+  HN_QUERY_CHUNK: "16384"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc || true
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" onnx==1.17.0 onnxruntime==1.29.0 transformers==4.46.3 huggingface_hub safetensors pyyaml scipy pillow scikit-image trimesh rtree
+          sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary | grep -E "deviceName|driverInfo" || true
+          mkdir -p ~/w/gpu && curl -fsSL -o ~/w/gpu/libonnxruntime_providers_webgpu.so "$GPU_LIB"
+          echo "TURBO_GPU_LIB=$HOME/w/gpu/libonnxruntime_providers_webgpu.so" >> "$GITHUB_ENV"
+      - name: The app's own GPU check
+        run: python convert/turbo_portable.py --self-check /tmp/check gpu
+      - name: Weights
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -c "import os; from huggingface_hub import snapshot_download; t=os.environ['TURBO']; v=os.environ['TURBO_VAE']; snapshot_download(os.environ['REPO_ID'], local_dir=os.path.expanduser('~/w/weights'), allow_patterns=[f'{t}/config.yaml', f'{t}/model.fp16.safetensors', f'{v}/config.yaml', f'{v}/model.fp16.safetensors'])"
+      - name: Write the pack and check every part
+        run: |
+          python convert/turbo_portable.py --weights ~/w/weights --out ~/w/pack --bits $BITS --block $BLOCK --chunk 16384 --check cpu,gpu | grep -v '^[ {}]'
+          ls -la ~/w/pack; du -sh ~/w/pack
