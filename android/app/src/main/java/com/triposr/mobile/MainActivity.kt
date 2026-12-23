@@ -95,6 +95,8 @@ class MainActivity : ComponentActivity() {
             val model = intent.getStringExtra("model")?.let { id ->
                 Generator.byId(id).also { if (it == null) CrashLog.log("QA bench: unknown model \"${id}\"") }
             }
+            // "processor" (NPU, GPU, CPU, AUTO): where Turbo runs in this test.
+            intent.getStringExtra("processor")?.let { p -> TurboProcessor.choose(this, Backend.entries.firstOrNull { it.name == p }) }
             if (model != null && intent.getBooleanExtra("qa_adopt", false)) ModelStore.adoptLocal(this, model.pack)
             val rounds = intent.getIntExtra("qa_stress", 0)
             if (rounds > 0) StressTest.start(rounds, model) { r -> CrashLog.log("QA stress result: ${r}") }

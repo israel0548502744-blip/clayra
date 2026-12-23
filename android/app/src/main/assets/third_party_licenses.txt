@@ -21,6 +21,12 @@ Depth Anything V2 Small (download)        Apache-2.0    Copyright (c) 2024 Depth
 LIBRARIES
 ---------
 ONNX Runtime                              MIT           Copyright (c) Microsoft Corporation
+   Its WebGPU engine (libonnxruntime_providers_webgpu.so) is built for this app from the
+   official source with small changes (see convert/webgpu_android in the app's repository).
+Dawn and Tint (inside that engine)        BSD-3-Clause  Copyright 2017-2026 The Dawn & Tint Authors
+   They contain parts of Abseil (Apache-2.0, Google) and SPIRV-Tools and SPIRV-Headers
+   (Apache-2.0 and MIT, The Khronos Group Inc.), Vulkan-Headers and Vulkan-Utility-Libraries
+   (Apache-2.0, The Khronos Group Inc.).
 Qualcomm AI Engine Direct (QNN) runtime   Qualcomm AI Model & Software License (object code, as part of this app)
                                                         Copyright (c) Qualcomm Technologies, Inc. All rights reserved.
                                                         Qualcomm is a trademark of Qualcomm Incorporated, registered in the
@@ -57,8 +63,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-BSD 3-CLAUSE LICENSE (Real-ESRGAN)
-==================================
+BSD 3-CLAUSE LICENSE (Real-ESRGAN, Dawn and Tint)
+=================================================
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
 

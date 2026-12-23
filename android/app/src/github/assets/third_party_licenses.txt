@@ -19,7 +19,8 @@ Hunyuan3D-2mini and Hunyuan3D-2mini Turbo (image to 3D, download)
    South Korea. Its Acceptable Use Policy is Exhibit A of the license and is part
    of Clayra's terms of use.
    Modified: converted to ONNX, split into parts, denoiser weights quantized to
-   int8, and compiled for the Qualcomm NPU.
+   int8, and compiled for the Qualcomm NPU. Turbo's pack for the GPU and the CPU:
+   rewritten as ONNX graphs, split into parts, weights quantized to fewer bits.
 Stable Fast 3D (image to 3D, download)
    License: Stability AI Community License (full text below)
    https://stability.ai/community-license-agreement
@@ -63,6 +64,14 @@ LIBRARIES
 ONNX Runtime                              MIT           Copyright (c) Microsoft Corporation
    Third-party notices of the ONNX Runtime binaries (protobuf and others):
    https://github.com/microsoft/onnxruntime/blob/v1.29.0/ThirdPartyNotices.txt
+   Its WebGPU engine (libonnxruntime_providers_webgpu.so) is built for Clayra from the
+   official source with small changes:
+   https://github.com/israel0548502744-blip/clayra/tree/main/convert/webgpu_android
+Dawn and Tint (inside that engine)        BSD-3-Clause  Copyright 2017-2026 The Dawn & Tint Authors
+   https://raw.githubusercontent.com/google/dawn/main/LICENSE
+   They contain parts of Abseil (Apache-2.0, Google), SPIRV-Tools and SPIRV-Headers
+   (Apache-2.0 and MIT, The Khronos Group Inc.), Vulkan-Headers and
+   Vulkan-Utility-Libraries (Apache-2.0, The Khronos Group Inc.).
 Qualcomm AI Engine Direct (QNN) runtime   Qualcomm AI Hub Model License ("AI Stack License"), object code
                                           only, as part of this app
    https://softwarecenter.qualcomm.com/api/download/software/licenses/ai_model_hub/v1/LICENSE.pdf
@@ -101,9 +110,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-BSD 3-CLAUSE LICENSE (Real-ESRGAN)
-==================================
+BSD 3-CLAUSE LICENSE (Real-ESRGAN, Dawn and Tint)
+=================================================
 Copyright (c) 2021, Xintao Wang. All rights reserved.
+Copyright 2017-2026 The Dawn & Tint Authors (Dawn, Tint)
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
@@ -409,7 +419,7 @@ NOTICE FILES
 ---- Hunyuan3D-2mini (Notice) ----
 Tencent Hunyuan 3D 2.0 is licensed under the Tencent Hunyuan 3D 2.0 Community License Agreement, Copyright © 2025 Tencent. All Rights Reserved. The trademark rights of "Tencent Hunyuan" are owned by Tencent or its affiliate.
 
-Modified files: every hn_*.onnx / *_qnn.bin file in these packs was converted from the Hunyuan3D-2mini weights (Hunyuan Turbo: the hunyuan3d-dit-v2-mini-turbo and hunyuan3d-vae-v2-mini-turbo weights) by the developer of Clayra and Sculpzy (split into parts, re-expressed as ONNX graphs, denoiser weights quantized to int8, compiled for the Qualcomm NPU). Powered by Tencent Hunyuan. Tencent is not affiliated with, and does not sponsor or endorse, Clayra or Sculpzy.
+Modified files: every hn_* file in these packs was converted from the Hunyuan3D-2mini weights (Hunyuan Turbo: the hunyuan3d-dit-v2-mini-turbo and hunyuan3d-vae-v2-mini-turbo weights) by the developer of Clayra and Sculpzy (split into parts, re-expressed as ONNX graphs, denoiser weights quantized to int8, compiled for the Qualcomm NPU; Turbo's GPU and CPU pack: all weights quantized to fewer bits). Powered by Tencent Hunyuan. Tencent is not affiliated with, and does not sponsor or endorse, Clayra or Sculpzy.
 The license does not apply in, and this pack may not be used in, the European Union, the United Kingdom or South Korea. Use is subject to the Acceptable Use Policy in hunyuan_LICENSE.txt.
 
 ---- Stable Fast 3D (Notice) ----

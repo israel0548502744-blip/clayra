@@ -207,7 +207,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
     private fun freeMb() = android.app.ActivityManager.MemoryInfo().also { activity.getMemoryInfo(it) }.availMem shr 20
     private fun partMb(graph: String) = ModelStore.file(context, model.pack, dataName(graph)).length() shr 20
     /** The files of [graph] for this processor: the graph itself and its weights. */
-    private fun graphName(graph: String) = if (chip != null) "${graph}_${chip}_ctx.onnx" else "${graph}_${backend.short.lowercase(java.util.Locale.US)}.onnx"
+    private fun graphName(graph: String) = if (chip != null) "${graph}_${chip}_ctx.onnx" else "${graph}_${if (backend == Backend.GPU) GpuRuntime.flavor(context) else "cpu"}.onnx"
     private fun dataName(graph: String) = if (chip != null) "${graph}_${chip}_ctx_qnn.bin" else "${graph}.bin"
 
     private fun open(graph: String): OrtSession {
@@ -436,7 +436,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
 
         CrashLog.log("${tag} cond ${stats(cond)}; latents ${stats(latents)}")
         if (backend == Backend.GPU && latents.any { it.isNaN() || it.isInfinite() })
-            throw IllegalStateException(tr("ה-GPU בטלפון הזה מחשב את המודל לא נכון"))
+            throw IllegalStateException(tr("ה-GPU בטלפון הזה לא מחשב את המודל נכון. בחר אוטומטי או CPU ונסה שוב."))
         val res = COARSE shl LEVELS
         val field = timed(Stage.FIELD) { field(latents, progress, cancelled) }
         CrashLog.log("${tag} field ${stats(field)}, inside ${"%.1f".format(field.count { it > 0 } * 100.0 / field.size)}%")

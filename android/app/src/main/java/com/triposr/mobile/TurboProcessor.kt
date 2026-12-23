@@ -120,7 +120,7 @@ object TurboProcessor {
     }
 
     fun describe(ctx: Context) = "${current} (choice ${choice ?: "AUTO"}, NPU pack ${if (hasNpu) "yes" else "no"}, " +
-        "Vulkan 1.1 ${if (hasGpu) "yes" else "no"}, GPU check ${GpuRuntime.verdict(ctx) ?: "not run"})"
+        "Vulkan 1.1 ${if (hasGpu) "yes" else "no"}, GPU check ${GpuRuntime.verdict(ctx)?.let { if (it) "ok, ${GpuRuntime.flavor(ctx)} graphs" else "failed" } ?: "not run"})"
 }
 
 /**
@@ -141,7 +141,7 @@ object GpuRuntime {
         val env = OrtEnvironment.getEnvironment()
         env.registerExecutionProviderLibrary(NAME, lib(ctx).absolutePath)
         val found = env.epDevices.filter { "webgpu" in it.epName.lowercase(Locale.US) }.take(1)
-        if (found.isEmpty()) throw IllegalStateException(tr("לא נמצא GPU מתאים בטלפון הזה"))
+        if (found.isEmpty()) throw IllegalStateException(tr("לא נמצא GPU מתאים בטלפון הזה. בחר אוטומטי או CPU ונסה שוב."))
         CrashLog.log("GPU engine registered: ${found.joinToString { "${it.epName} ${it.device}" }}")
         return found.also { devices = it }
     }
@@ -172,6 +172,12 @@ object GpuRuntime {
     /** Checked again after an app update or an Android update (a new driver). */
     private fun stamp() = "${BuildConfig.VERSION_CODE}/${android.os.Build.FINGERPRINT}"
 
+    /**
+     * The graphs the GPU runs: "gpu" (half precision), or "cpu" (the full-precision graphs, also fine on a GPU:
+     * slower, more memory) where the driver has no 16-bit arithmetic or gets it wrong.
+     */
+    fun flavor(ctx: Context): String = prefs(ctx).getString("flavor", null) ?: "gpu"
+
     /** true = the GPU computed the check right, false = wrong or refused, null = not checked yet. */
     fun verdict(ctx: Context): Boolean? = prefs(ctx).takeIf { it.getString("stamp", null) == stamp() && it.contains("ok") }?.getBoolean("ok", false)
     fun forget(ctx: Context) = prefs(ctx).edit().clear().apply()
@@ -184,7 +190,6 @@ object GpuRuntime {
      */
     fun check(ctx: Context) {
         if (verdict(ctx) == true) return
-        val t0 = System.nanoTime()
         try {
             val x = FloatArray(CHECK_TOKENS * CHECK_WIDTH) { i -> sin(i * 0.7310585 + (i / CHECK_WIDTH) * 0.137).toFloat() }
             val env = OrtEnvironment.getEnvironment()
@@ -197,11 +202,18 @@ object GpuRuntime {
                     }
                 }
             val want = run("turbo_check_cpu.onnx", cpuOptions())
-            val got = run("turbo_check_gpu.onnx", options(ctx))
-            val errors = want.indices.map { ProcessorRules.relativeError(want[it], got[it]) }
-            CrashLog.log("GPU check: errors ${errors.joinToString { "%.5f".format(Locale.US, it) }} in %.1fs".format(Locale.US, (System.nanoTime() - t0) / 1e9))
-            if (errors.withIndex().any { (i, e) -> e > ProcessorRules.CHECK_LIMITS[i] }) throw IllegalStateException(tr("ה-GPU בטלפון הזה מחשב את המודל לא נכון"))
-            prefs(ctx).edit().putString("stamp", stamp()).putBoolean("ok", true).apply()
+            /** Whether the GPU gets [flavor]'s graph right; the reason it could not run goes to the log. */
+            fun right(flavor: String): Boolean = runCatching {
+                val t0 = System.nanoTime()
+                val got = run("turbo_check_${flavor}.onnx", options(ctx))
+                val errors = want.indices.map { ProcessorRules.relativeError(want[it], got[it]) }
+                CrashLog.log("GPU check (${flavor} graph): errors ${errors.joinToString { "%.5f".format(Locale.US, it) }} in %.1fs"
+                    .format(Locale.US, (System.nanoTime() - t0) / 1e9))
+                errors.withIndex().all { (i, e) -> e <= ProcessorRules.CHECK_LIMITS[i] }
+            }.onFailure { CrashLog.error("GPU check (${flavor} graph)", it) }.getOrDefault(false)
+            devices(ctx)  // no library or no GPU: that reason, not a wrong result
+            val flavor = listOf("gpu", "cpu").firstOrNull { right(it) } ?: throw IllegalStateException(tr("ה-GPU בטלפון הזה לא מחשב את המודל נכון. בחר אוטומטי או CPU ונסה שוב."))
+            prefs(ctx).edit().putString("stamp", stamp()).putString("flavor", flavor).putBoolean("ok", true).apply()
         } catch (e: Exception) {
             CrashLog.error("GPU check", e)
             fail(ctx)
