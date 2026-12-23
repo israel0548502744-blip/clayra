@@ -1,0 +1,77 @@
+name: GPU library for Android (ONNX Runtime WebGPU plugin)
+
+# Builds ONNX Runtime's WebGPU execution provider (MIT; Dawn: BSD-3-Clause) as a plugin library for
+# Android, at the version of the ONNX Runtime the app already ships. Microsoft publishes it for
+# Windows, Linux and macOS only. The app loads it to run Turbo on any phone's GPU through Vulkan.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["turbo-cpu-gpu"]
+    paths: ["convert/webgpu_android/**", ".github/workflows/webgpu-ep-android.yml"]
+
+permissions:
+  contents: write
+
+env:
+  ORT_VERSION: "1.29.0"
+  TAG: webgpu-ep-android-1.29.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]   # x86_64 only for the emulator test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Room
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          df -h /; nproc; ls "$ANDROID_HOME/ndk"
+          sudo apt-get install -y ninja-build
+      - name: Source
+        run: |
+          git clone --depth 1 -b "v$ORT_VERSION" https://github.com/microsoft/onnxruntime /tmp/ort
+          python convert/webgpu_android/patch_factory.py /tmp/ort
+          git -C /tmp/ort diff --stat
+      - name: Build
+        run: |
+          set -o pipefail
+          cd /tmp/ort
+          pip install -r tools/ci_build/requirements/pybind/requirements.txt || pip install numpy setuptools wheel
+          NDK="$ANDROID_HOME/ndk/27.3.13750724"
+          python tools/ci_build/build.py --build_dir /tmp/b --config Release --android --android_abi ${{ matrix.abi }} --android_api 29 \
+            --android_sdk_path "$ANDROID_HOME" --android_ndk_path "$NDK" --android_cpp_shared --cmake_generator Ninja \
+            --use_webgpu shared_lib --disable_rtti --skip_tests --skip_submodule_sync --parallel --update --build \
+            --targets onnxruntime_providers_webgpu --compile_no_warning_as_error \
+            --cmake_extra_defines onnxruntime_BUILD_UNIT_TESTS=OFF 2>&1 | tail -n 400
+          find /tmp/b -name 'libonnxruntime_providers_webgpu.so' -exec ls -la {} \;
+      - name: Strip, check, collect licenses
+        run: |
+          LLVM="$ANDROID_HOME/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p out
+          so=$(find /tmp/b -name 'libonnxruntime_providers_webgpu.so' | head -1)
+          "$LLVM/llvm-strip" -o "out/libonnxruntime_providers_webgpu_${{ matrix.abi }}.so" "$so"
+          "$LLVM/llvm-readelf" -d "out/libonnxruntime_providers_webgpu_${{ matrix.abi }}.so" | grep -E "NEEDED|SONAME"
+          "$LLVM/llvm-readelf" --dyn-syms "out/libonnxruntime_providers_webgpu_${{ matrix.abi }}.so" | grep -i EpFactor
+          "$LLVM/llvm-readelf" -lW "out/libonnxruntime_providers_webgpu_${{ matrix.abi }}.so" | grep LOAD
+          cp /tmp/ort/LICENSE out/onnxruntime_LICENSE.txt
+          dawn=$(find /tmp/b -type d -name 'dawn-src' | head -1); cp "$dawn/LICENSE" out/dawn_LICENSE.txt
+          (cd out && sha256sum *.so && ls -la)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $TAG >/dev/null 2>&1 || gh release create $TAG --prerelease --latest=false --title "ONNX Runtime $ORT_VERSION WebGPU plugin for Android" \
+            --notes "ONNX Runtime $ORT_VERSION (MIT, Microsoft) WebGPU execution provider with Dawn (BSD-3-Clause), built for Android from the official source with one change: convert/webgpu_android/patch_factory.py." \
+            || gh release view $TAG >/dev/null
+          gh release upload $TAG out/* --clobber

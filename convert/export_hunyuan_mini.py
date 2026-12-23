@@ -84,11 +84,23 @@ class Pipe:
         self.scale_factor = float(vcfg.get("scale_factor", 1.0))
         self.cond_tokens = (image_size // 14) ** 2 + 1
         self.guidance_embed = den.guidance_in is not None
+        # The latent set has no positional encoding, so its size is free; the turbo checkpoint
+        # was distilled at 3072 (regular mini: 512). HN_LATENTS overrides it for experiments.
+        if os.environ.get("HN_LATENTS"):
+            self.n_latents = int(os.environ["HN_LATENTS"])
+        self.scheduler = (cfg.get("scheduler") or {})
+        self.consistency = "Consistency" in str(self.scheduler.get("target", ""))
+        self.pcm_timesteps = int((self.scheduler.get("params") or {}).get("pcm_timesteps", 50))
+        self.default_steps = 5 if self.consistency else DEFAULT_STEPS
 
 
 def load_pipeline(weights, variant, vae_folder=None):
     den, dec, dino, cfg, vcfg = hn_model.load(weights, variant, vae_folder)
     size = int(cfg["conditioner"]["params"]["main_image_encoder"]["kwargs"].get("image_size", 518))
+    # The turbo checkpoint asks for 1022 (5330 image tokens); its image encoder weights are the
+    # regular mini's (same sha256), so HN_DINO_SIZE=518 lets it reuse the regular pack's hn_dino*.
+    if os.environ.get("HN_DINO_SIZE"):
+        size = int(os.environ["HN_DINO_SIZE"])
     return Pipe(den, dec, dino, cfg, vcfg, size)
 
 
@@ -165,11 +177,27 @@ def point_embed(xyz, num_freqs=8):
     return np.concatenate([x, np.sin(e), np.cos(e)], -1).astype(np.float32)
 
 
-def sigmas_for(steps):
-    """Time grid of the original sampler: linspace(0, 1, steps) then 1 (0 = noise, 1 = shape).
-    The update is x += (s[i+1] - s[i]) * v, so the last step (1 -> 1) does nothing and the app
-    skips it: steps-1 denoiser calls."""
+def sigmas_for(steps, pipe=None):
+    """Time grid of the original sampler (0 = noise, 1 = shape); update x += (s[i+1] - s[i]) * v.
+
+    Regular / fast: linspace(0, 1, steps) then 1, so the last step (1 -> 1) does nothing and the
+    app skips it: steps-1 denoiser calls.
+    Turbo (ConsistencyFlowMatchEulerDiscreteScheduler, step distilled): a grid of pcm_timesteps
+    points taken from linspace(0, 1, 1000), every one of the `steps` steps is used, then 1.
+    5 steps, pcm 100: 0, 199/999, 399/999, 599/999, 799/999, 1 -> 5 denoiser calls."""
+    if pipe is not None and pipe.consistency:
+        n_train, pcm = 1000, pipe.pcm_timesteps
+        grid = np.linspace(0, 1, n_train)
+        ratio = n_train // pcm
+        euler = np.asarray([0] + list((np.arange(1, pcm) * ratio).round().astype(np.int64) - 1))
+        idx = np.floor(np.linspace(0, pcm, num=steps, endpoint=False)).astype(np.int64)
+        return np.append(grid[euler][idx].astype(np.float32).astype(np.float64), 1.0)
     return np.append(np.linspace(0.0, 1.0, steps), 1.0)
+
+
+def denoise_steps(sig):
+    """Indices i whose update (sig[i] -> sig[i+1]) changes the latents."""
+    return [i for i in range(len(sig) - 1) if sig[i + 1] != sig[i]]
 
 
 # ---------------------------------------------------------------------------- graph wrappers
@@ -298,6 +326,8 @@ def write_config(pipe, out, variant=""):
         "graphs": [f"hn_dino{i}" for i in range(len(dparts))] + [f"hn_dit{i}" for i in range(len(tparts))]
                   + ["hn_vae_kv", "hn_vae_query"],
         "tokens": pipe.n_latents,
+        # Where the hn_dino* graphs come from when this pack has none of its own (same weights).
+        "dino_pack": os.environ.get("HN_DINO_FROM") or None,
         "latent_channels": pipe.channels,
         "width": int(den["hidden_size"]),
         "cond_tokens": pipe.cond_tokens,
@@ -307,12 +337,22 @@ def write_config(pipe, out, variant=""):
         # unconditional branch with cond = zeros. embedded: one call, the scale goes in as gemb.
         "guidance_mode": "embedded" if pipe.guidance_embed else "cfg",
         "guidance_scale": GUIDANCE,
-        "default_steps": DEFAULT_STEPS,
+        "default_steps": pipe.default_steps,
         "scheduler": {
-            "class": "FlowMatchEuler, time 0 = noise -> 1 = shape (opposite of TripoSG)",
-            "sigmas": "linspace(0, 1, steps) followed by 1.0",
+            "class": ("ConsistencyFlowMatchEuler (step distilled), " if pipe.consistency else "FlowMatchEuler, ")
+                     + "time 0 = noise -> 1 = shape (opposite of TripoSG)",
+            "kind": "consistency" if pipe.consistency else "linear",
+            # The app (SgEngine) reads the time direction from this; without it, it guesses from the
+            # "sigmas" text, which only works for the linspace schedule.
+            "ascending": True,
+            "sigmas": ("grid of pcm_timesteps points of linspace(0, 1, 1000), see sigma_list" if pipe.consistency
+                       else "linspace(0, 1, steps) followed by 1.0"),
+            # The exact list for default_steps; with it the app needs no formula. Every step i with
+            # sigma[i+1] != sigma[i] is one denoiser call.
+            "sigma_list": [float(x) for x in sigmas_for(pipe.default_steps, pipe)],
+            "pcm_timesteps": pipe.pcm_timesteps if pipe.consistency else None,
             "update": "latents += (sigma[i+1] - sigma[i]) * velocity",
-            "skip_last_step": True,
+            "skip_last_step": not pipe.consistency,
             "init": "standard normal latents [1, tokens, latent_channels]",
             "shift": 1.0,
         },
@@ -493,23 +533,35 @@ def encode(pipe, image, isnet=None):
         return pipe.dino(x).last_hidden_state, img
 
 
+TIMES = {}
+
+
+def tick(key, t0):
+    TIMES.setdefault(key, []).append(time.time() - t0)
+
+
 def sample(pipe, cond, steps, seed=0, guidance=GUIDANCE, parts=None, log=True):
     """The app's sampling loop on the CPU (batch 1, the two guidance branches one after the other)."""
     parts = parts or [DitPart(pipe, lo, hi) for lo, hi in dit_ranges(pipe)]
-    sig = sigmas_for(steps)
+    sig = sigmas_for(steps, pipe)
     lat = torch.from_numpy(np.random.default_rng(seed).standard_normal((1, pipe.n_latents, pipe.channels)).astype(np.float32))
     zeros = torch.zeros_like(cond)
     t0 = time.time()
-    for i in range(steps - 1):
+    run = denoise_steps(sig)
+    for n, i in enumerate(run):
         temb = torch.from_numpy(time_sin([sig[i]]))
         g = [torch.from_numpy(time_sin([guidance]))] if pipe.guidance_embed else []
+        tc = time.time()
         v = run_chain(parts, [lat, temb, *g, cond])
+        tick("dit_call", tc)
         if not pipe.guidance_embed:
+            tc = time.time()
             vu = run_chain(parts, [lat, temb, zeros])
+            tick("dit_call", tc)
             v = vu + guidance * (v - vu)
         lat = lat + float(sig[i + 1] - sig[i]) * v
         if log:
-            print(f"step {i + 1}/{steps - 1} {time.time() - t0:.0f}s", flush=True)
+            print(f"step {n + 1}/{len(run)} sigma {sig[i]:.4f}->{sig[i + 1]:.4f} {time.time() - t0:.0f}s", flush=True)
     return lat
 
 
@@ -540,22 +592,39 @@ def extract(query, res0=64, levels=2):
 def reference(pipe, image, steps, out, isnet=None, seed=0):
     from skimage import measure
     import trimesh
+    TIMES.clear()
+    tc = time.time()
     cond, img = encode(pipe, image, isnet)
+    tick("dino", tc)
     img.save(os.path.join(out, "reference_input.png"))
     lat = sample(pipe, cond, steps, seed)
+    tc = time.time()
     with torch.no_grad():
         kv = VaeKv(pipe)(lat)
+    tick("vae_kv", tc)
     q = VaeQuery(pipe)
+    counted = [0]
 
     def query(p):
         res = []
         for s in range(0, len(p), QUERY_CHUNK):
             e = torch.from_numpy(point_embed(p[None, s:s + QUERY_CHUNK], pipe.vcfg["num_freqs"]))
+            tc = time.time()
             with torch.no_grad():
                 res.append(q(kv, e)[0, :, 0].numpy())
+            tick("query_chunk", tc)
+            counted[0] += 1
         return np.concatenate(res)
 
     vals, r = extract(query)
+    summary = {k: {"calls": len(v), "total_s": round(sum(v), 2), "each_s": round(sum(v) / len(v), 3)}
+               for k, v in TIMES.items()}
+    summary["query_chunk_points"] = QUERY_CHUNK
+    summary["latents"] = pipe.n_latents
+    summary["steps"] = steps
+    print("CPU timing:", json.dumps(summary), flush=True)
+    with open(os.path.join(out, "timing.json"), "w") as f:
+        json.dump(summary, f, indent=1)
     inside = float((vals < 0).mean())
     print(f"grid {r + 1}^3, inside fraction {inside:.3f}", flush=True)
     v, f, _, _ = measure.marching_cubes(-vals, 0.0)   # positive inside for marching cubes
@@ -577,7 +646,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--parts", default="config")
     ap.add_argument("--reference")
-    ap.add_argument("--steps", type=int, default=DEFAULT_STEPS)
+    ap.add_argument("--steps", type=int, default=0, help="0 = the variant's default (30, turbo 5)")
     ap.add_argument("--isnet")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -602,7 +671,7 @@ def main():
         else:
             raise SystemExit(f"unknown part {part}")
     if a.reference:
-        reference(pipe, a.reference, a.steps, a.out, a.isnet)
+        reference(pipe, a.reference, a.steps or pipe.default_steps, a.out, a.isnet)
 
 
 if __name__ == "__main__":
