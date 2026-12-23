@@ -19,6 +19,11 @@ class NpuPoolRulesTest {
         assertTrue(PoolRules.capMb(total) > 641 + 4 * 168 + 4 * 51 + 522)
     }
 
+    @Test fun weightsBesideAGraph() {
+        assertEquals("hn_dit0_sm8750_ctx_qnn.bin", PoolRules.weightsOf("hn_dit0_sm8750_ctx.onnx"))
+        assertEquals("hn_dit0.bin", PoolRules.weightsOf("hn_dit0_gpu.onnx")); assertEquals("hn_vae_kv.bin", PoolRules.weightsOf("hn_vae_kv_cpu.onnx"))
+    }
+
     @Test fun keepsOnlyInFrontWithRoomAndUnderTheCap() {
         assertTrue(PoolRules.keep(true, keepFree + PoolRules.RESERVE_MB, 168, 0, total))
         assertFalse("off screen", PoolRules.keep(false, 6000, 168, 0, total))

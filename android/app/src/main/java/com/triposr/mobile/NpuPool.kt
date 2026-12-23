@@ -34,6 +34,11 @@ object PoolRules {
              keepFreeMb: Long = Limits.KEEP_FREE_MB.toLong()): Boolean =
         foreground && freeMb >= keepFreeMb + RESERVE_MB && pooledMb + partMb <= capMb(totalRamMb)
 
+    /** The weight file beside a graph: an NPU context's "_qnn.bin", or the ".bin" the GPU and CPU graphs of a part share. */
+    fun weightsOf(graph: String): String =
+        if (graph.endsWith("_ctx.onnx")) graph.removeSuffix(".onnx") + "_qnn.bin"
+        else graph.removeSuffix(".onnx").removeSuffix("_cpu").removeSuffix("_gpu") + ".bin"
+
     /** A kept graph, as the rules see it. [users]: engine ids of the models that run it. */
     class Item(val key: String, val mb: Long, val lastUsed: Long, val users: Set<String>)
 
@@ -107,9 +112,8 @@ object NpuPool {
     private fun freeMb() = memory()?.availMem?.shr(20) ?: 0L
     private fun totalMb() = memory()?.totalMem?.shr(20) ?: 0L
 
-    /** A context graph's size: the .onnx and its "_qnn.bin" next to it. */
-    fun sizeMb(ctxModel: File): Long =
-        (ctxModel.length() + File(ctxModel.parentFile, ctxModel.name.removeSuffix(".onnx") + "_qnn.bin").length()) shr 20
+    /** A graph's size: the .onnx and its weights next to it. */
+    fun sizeMb(model: File): Long = (model.length() + File(model.parentFile, PoolRules.weightsOf(model.name)).length()) shr 20
 
     /** Kept graphs in MB (they are given back when a run needs the room). */
     @Synchronized fun pooledMb(): Long = idle.values.sumOf { it.mb }

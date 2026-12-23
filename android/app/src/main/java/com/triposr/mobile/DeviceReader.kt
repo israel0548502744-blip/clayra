@@ -46,10 +46,10 @@ object DeviceReader {
 
     fun spec(g: Generator): ModelSpec? = ModelSpecs.byId(g.id)
 
-    /** The biggest installed NPU graph of [g] (MB), from the files on disk; the release value when not installed. */
+    /** The biggest installed graph of [g] (MB), from the files on disk; the release value when not installed. */
     fun largestGraphMb(ctx: Context, g: Generator): Int {
         val spec = spec(g) ?: return 0
-        val sizes = g.pack.files().filter { it.endsWith("_qnn.bin") }.map { (ModelStore.file(ctx, g.pack, it).length() shr 20).toInt() }
+        val sizes = g.pack.files().filter { it.endsWith(".bin") }.map { (ModelStore.file(ctx, g.pack, it).length() shr 20).toInt() }
         return sizes.maxOrNull()?.takeIf { it > 0 } ?: spec.largestGraphMb
     }
 

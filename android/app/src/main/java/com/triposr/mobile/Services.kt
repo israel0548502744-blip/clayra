@@ -149,7 +149,7 @@ object Settings {
         "backend=${backendChoice(ctx) ?: "AUTO"}, quality=${quality(ctx)}, removeBg=${removeBackground(ctx)}, " +
             "smooth=${smooth(ctx)}x${smoothStrength(ctx)}, density=${densityThreshold(ctx)}, texture=${bakeTexture(ctx)}, " +
             "generator=${generator(ctx)}, sgSteps=${sgSteps(ctx)}, sgGuidanceInterval=${sgGuidanceInterval(ctx)}, " +
-            "turboSteps=${turboSteps(ctx)}, turboGuidance=${turboGuidance(ctx)}, randomSeed=${randomSeed(ctx)}"
+            "turboProcessor=${TurboProcessor.describe(ctx)}, turboSteps=${turboSteps(ctx)}, turboGuidance=${turboGuidance(ctx)}, randomSeed=${randomSeed(ctx)}"
 }
 
 enum class Quality(val label: String, val resolution: Int, val hint: String) {
@@ -192,7 +192,7 @@ enum class Generator(
         Family.DIFFUSION, "Tencent Hunyuan 3D 2.0 Community License · not affiliated with or endorsed by Tencent", true,
         listOf(Stage.SEGMENT, Stage.ENCODE, Stage.DENOISE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE)),
     /** The step-distilled Hunyuan3D-2mini (5 denoiser calls instead of 58); the image part is the same files as Hunyuan's. */
-    HUNYUAN_TURBO("hunyuan_turbo", "Hunyuan3D-2mini Turbo", "ניסיוני: Hunyuan בגרסה המהירה של Tencent, 5 צעדים במקום 30. NPU בלבד",
+    HUNYUAN_TURBO("hunyuan_turbo", "Hunyuan3D-2mini Turbo", "ניסיוני: Hunyuan בגרסה המהירה של Tencent, 5 צעדים במקום 30. רץ על ה-NPU, על ה-GPU או על המעבד הרגיל",
         Family.DIFFUSION, "Tencent Hunyuan 3D 2.0 Community License · not affiliated with or endorsed by Tencent", true,
         listOf(Stage.SEGMENT, Stage.ENCODE, Stage.DENOISE, Stage.FIELD, Stage.SURFACE, Stage.COLOR, Stage.TEXTURE)),
     SF3D("sf3d", "Stable Fast 3D", "ניסיוני: מהיר, עם צבעים, של Stability AI", Family.TRIPLANE,
@@ -209,13 +209,13 @@ enum class Generator(
         TRIPOSR -> ModelStore.MAIN
         TRIPOSG -> ModelStore.TRIPOSG
         HUNYUAN_MINI -> ModelStore.HUNYUAN_MINI
-        HUNYUAN_TURBO -> ModelStore.HUNYUAN_TURBO
+        HUNYUAN_TURBO -> if (TurboProcessor.current == Backend.NPU) ModelStore.HUNYUAN_TURBO else ModelStore.HUNYUAN_TURBO_ANY
         SF3D -> ModelStore.SF3D
         SPAR3D -> ModelStore.SPAR3D
     }
 
-    /** Runs only on the NPU, with graphs compiled for this chip. */
-    val npuOnly: Boolean get() = family == Family.DIFFUSION
+    /** Runs only on the NPU, with graphs compiled for this chip (Turbo also has a pack for any GPU or CPU). */
+    val npuOnly: Boolean get() = family == Family.DIFFUSION && this != HUNYUAN_TURBO
 
     /** The name with the "experimental" mark where it applies. */
     val displayName: String get() = if (experimental) tr("{0} · ניסיוני", label) else label
@@ -235,7 +235,7 @@ enum class Generator(
     /** Why this phone can't run it (shown on its tile in the lab app), or null when it can. */
     fun unavailableReason(ctx: Context): String? = plan(ctx)?.reason ?: when {
         npuOnly && NpuPack.packChip(id) == null -> tr("צריך טלפון עם המעבד העצבי (NPU) של Snapdragon 8 Elite, כמו Galaxy S25")
-        npuOnly && !Region.triposgAllowed(ctx) && !ModelStore.isReady(ctx, pack) -> tr("הרישיון של המודל לא מאפשר שימוש באזור הזה")
+        family == Family.DIFFUSION && !Region.triposgAllowed(ctx) && !ModelStore.isReady(ctx, pack) -> tr("הרישיון של המודל לא מאפשר שימוש באזור הזה")
         else -> null
     }
 
@@ -247,7 +247,7 @@ enum class Generator(
         plan(ctx)?.offered == false -> false
         npuOnly && NpuPack.packChip(id) == null -> false
         // Tencent's license (which TripoSG's code partly follows) excludes these regions.
-        npuOnly && !Region.triposgAllowed(ctx) -> ModelStore.isReady(ctx, pack)
+        family == Family.DIFFUSION && !Region.triposgAllowed(ctx) -> ModelStore.isReady(ctx, pack)
         else -> true
     }
 
@@ -338,6 +338,13 @@ object ModelStore {
         match = { n -> !n.startsWith("hn_ref_") && (prefixed("hn", "hunyuan_turbo")(n) || n.startsWith("hunyuan_")) },
         repos = listOf(CLAYRA_REPO), folder = "hunyuan_turbo", shared = { it.startsWith("hn_dino") },
         sharesWith = { listOf(HUNYUAN_MINI) }) { emptyList() }
+    /**
+     * The same Turbo for phones without an NPU pack (convert/turbo_portable.py): every part as a GPU graph and
+     * a CPU graph over one weight file. Its own folder, as the names are the NPU pack's.
+     */
+    val HUNYUAN_TURBO_ANY: Pack = Pack("hunyuan_turbo_any", tr("Hunyuan3D-2mini Turbo ל-GPU ול-CPU — ניסיוני"), "hunyuan-mini-turbo512-cpu-gpu-v1",
+        match = { n -> (n.startsWith("hn_") && !n.startsWith("hn_ref_")) || n.startsWith("hunyuan_") },
+        repos = listOf(CLAYRA_REPO), folder = "hunyuan_turbo_any") { emptyList() }
     /** Stable Fast 3D runs only from its NPU graphs: the float ONNX files in the release are left out. */
     val SF3D = Pack("sf3d", tr("Stable Fast 3D — ניסיוני"), "sf3d-v1",
         match = { n -> prefixed("sf3d", "sf3d")(n) && !(n.endsWith(".onnx") && "_ctx" !in n) && !n.endsWith(".onnx.data") },
@@ -690,7 +697,7 @@ object ModelStore {
     }
 
     fun describe(ctx: Context) = buildString {
-        for (pack in listOf(MAIN, NPU, TRIPOSG, HUNYUAN_MINI, HUNYUAN_TURBO, SF3D, SPAR3D) + Extras.all.map { it.pack }) {
+        for (pack in listOf(MAIN, NPU, TRIPOSG, HUNYUAN_MINI, HUNYUAN_TURBO, HUNYUAN_TURBO_ANY, SF3D, SPAR3D) + Extras.all.map { it.pack }) {
             known(ctx, pack)
             append("${pack.key}: ${if (isReady(ctx, pack)) "ready" else "not ready"}")
             pack.files().forEach { append(", ${it}=${file(ctx, pack, it).length() shr 20}MB/${prefs(ctx, pack).getLong("size_${it}", -1) shr 20}MB") }

@@ -15,7 +15,7 @@ import kotlin.math.ln
 
 enum class Backend(val label: String, val short: String) {
     NPU("NPU (Hexagon)", "NPU"),
-    GPU("GPU (Adreno)", "GPU"),
+    GPU(if (BuildConfig.LAB) "GPU" else "GPU (Adreno)", "GPU"),
     CPU("CPU", "CPU"),
 }
 

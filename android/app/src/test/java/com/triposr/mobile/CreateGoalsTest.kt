@@ -45,6 +45,17 @@ class CreateGoalsTest {
         assertEquals(18.0, RunTimes.estimate(runs, Generator.SF3D, null), 1e-9)
     }
 
+    @Test fun turboTimesArePerProcessor() {
+        fun on(b: String, total: Double) = turbo(total, 10).replace("backend=NPU", "backend=${b}")
+        val runs = RunTimes.parseAll(listOf(on("NPU", 22.0), on("GPU", 70.0), on("CPU", 200.0), on("GPU", 60.0), on("CPU", 180.0)))
+        assertEquals(listOf("NPU", "GPU", "CPU", "GPU", "CPU"), runs.map { it.backend })
+        fun total(b: Backend) = RunTimes.matching(runs, Generator.HUNYUAN_TURBO, 10, processor = b).map { it.total }
+        assertEquals(listOf(22.0), total(Backend.NPU)); assertEquals(listOf(70.0, 60.0), total(Backend.GPU)); assertEquals(listOf(200.0, 180.0), total(Backend.CPU))
+        assertFalse(ProcessorRules.cpuFaster(runs, 10))
+        assertTrue(ProcessorRules.cpuFaster(RunTimes.parseAll(listOf(on("GPU", 200.0), on("CPU", 180.0))), 10))
+        assertFalse("one of them never ran", ProcessorRules.cpuFaster(RunTimes.parseAll(listOf(on("CPU", 180.0))), 10))
+    }
+
     @Test fun fallbacksWithoutHistory() {
         val none = emptyList<PastRun>()
         assertEquals(20.0, RunTimes.estimate(none, Generator.SF3D, null), 1e-9)

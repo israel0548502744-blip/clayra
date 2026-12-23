@@ -8,7 +8,9 @@ import kotlin.math.roundToInt
 /** One past generation, read back from the line Engines.record keeps ("Model runs" in diagnostics). */
 data class PastRun(val engine: String, val total: Double, val stages: Map<String, Double>, val steps: Int?, val failed: Boolean,
                    /** SPAR3D with "fast points" (PointSampler), as the quality text says. */
-                   val fastPoints: Boolean = false)
+                   val fastPoints: Boolean = false,
+                   /** The processor that ran it ("NPU", "GPU", "CPU"), or null in an old line. */
+                   val backend: String? = null)
 
 /**
  * This phone's own times: how long a model took here before, for the create screen's goals ("כ-22 שניות")
@@ -19,6 +21,7 @@ object RunTimes {
     const val LAST = 5
 
     private val ENGINE = Regex("""\bengine=(\S+)""")
+    private val BACKEND = Regex("""\bbackend=(\S+)""")
     private val TOTAL = Regex("""\btotal=([0-9]+(?:\.[0-9]+)?)s\b""")
     private val STAGE = Regex("""\b([A-Z]+)=([0-9]+(?:\.[0-9]+)?)(?=\s|$)""")
     /** The steps as the quality text names them, in Hebrew or English ("Turbo · 10 צעדים"). */
@@ -35,7 +38,8 @@ object RunTimes {
         }.toMap()
         val steps = STEPS.find(line.substringAfter(" quality=", ""))?.groupValues?.get(1)?.toIntOrNull()
         val quality = line.substringAfter(" quality=", "")
-        return PastRun(engine, total, stages, steps, failed, quality.contains("נקודות מהירות") || quality.contains("fast points"))
+        return PastRun(engine, total, stages, steps, failed, quality.contains("נקודות מהירות") || quality.contains("fast points"),
+            BACKEND.find(head)?.groupValues?.get(1))
     }
 
     fun parseAll(lines: List<String>): List<PastRun> = lines.mapNotNull { parse(it) }
@@ -47,9 +51,10 @@ object RunTimes {
         return if (s.size % 2 == 1) s[m] else (s[m - 1] + s[m]) / 2
     }
 
-    /** Finished runs of [g] (with [steps] for Turbo, whose time depends on them), last [LAST], oldest first. */
-    fun matching(runs: List<PastRun>, g: Generator, steps: Int?, fastPoints: Boolean? = null): List<PastRun> =
+    /** Finished runs of [g] (with [steps] for Turbo, whose time depends on them and on the [processor]), last [LAST], oldest first. */
+    fun matching(runs: List<PastRun>, g: Generator, steps: Int?, fastPoints: Boolean? = null, processor: Backend = Engines.backendOf(g)): List<PastRun> =
         runs.filter { r -> !r.failed && r.total > 0 && r.engine == g.id && (g != Generator.HUNYUAN_TURBO || steps == null || r.steps == steps) &&
+            (g != Generator.HUNYUAN_TURBO || r.backend == null || r.backend == processor.short) &&
             (fastPoints == null || r.fastPoints == fastPoints) }
             .takeLast(LAST)
 

@@ -114,7 +114,9 @@ object Variants {
      * Engines.record keeps, as in diagnostics' "Model runs"), or null when there is none.
      */
     fun measuredSeconds(runs: List<String>, g: Generator): Double? {
-        val totals = runs.filter { !it.contains(" FAILED") && ENGINE.find(it)?.groupValues?.get(1) == g.id }
+        // Turbo's runs on another processor than the one it uses now say nothing about the next one.
+        val elsewhere = if (g == Generator.HUNYUAN_TURBO) (Backend.entries - Engines.backendOf(g)).map { " backend=${it.short} " } else emptyList()
+        val totals = runs.filter { r -> !r.contains(" FAILED") && ENGINE.find(r)?.groupValues?.get(1) == g.id && elsewhere.none { it in r } }
             .mapNotNull { TOTAL.find(it)?.groupValues?.get(1)?.toDoubleOrNull() }.filter { it > 0 }
         if (totals.isEmpty()) return null
         return totals.takeLast(3).average()

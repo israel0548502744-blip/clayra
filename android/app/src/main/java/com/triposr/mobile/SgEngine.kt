@@ -29,8 +29,11 @@ import kotlin.math.sin
  * Other models built the same way (DINOv2-style encoder, DiT in parts, VAE kv + query) run here too
  * ([model], e.g. Hunyuan3D-2mini): their graphs are named "<engine id>_dino", "<id>_dit0".."<id>_ditN",
  * "<id>_vae_kv", "<id>_vae_query" and their config is "<id>_config.json" (see [Config]).
+ *
+ * [backend]: the NPU runs graphs compiled for this chip; the GPU and the CPU run Turbo's portable pack
+ * (convert/turbo_portable.py, "<graph>_gpu.onnx" / "<graph>_cpu.onnx" with the weights in "<graph>.bin"), same parts.
  */
-class SgEngine(private val context: Context, val model: Generator = Generator.TRIPOSG) : AutoCloseable {
+class SgEngine(private val context: Context, val model: Generator = Generator.TRIPOSG, val backend: Backend = Backend.NPU) : AutoCloseable {
     companion object {
         const val CONFIG = "sg_config.json"
         /** The DiT is split into this many parts (3 blocks each), see DIT_PARTS in export_triposg.py. */
@@ -172,7 +175,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
     /** File prefix: "sg" for TripoSG, "hn" for Hunyuan3D-2mini (export_hunyuan_mini.py), the engine id for the others. */
     private val prefix = filePrefix(model)
     private fun g(name: String) = "${prefix}_${name}"
-    private val chip = NpuPack.packChip(model.id) ?: throw IllegalStateException(
+    private val chip: String? = if (backend != Backend.NPU) null else NpuPack.packChip(model.id) ?: throw IllegalStateException(
         if (BuildConfig.LAB) model.unavailableReason(context) ?: tr("{0} צריך מעבד Snapdragon 8 Elite", tag) else tr("{0} צריך מעבד Snapdragon 8 Elite", tag))
     val config = Config(JSONObject(ModelStore.file(context, model.pack, if (model == Generator.TRIPOSG) CONFIG else g("config.json")).readText()))
     /** DiT parts in this pack (TripoSG: always [DIT_PARTS]). */
@@ -202,20 +205,26 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
 
     private val activity = context.getSystemService(android.app.ActivityManager::class.java)
     private fun freeMb() = android.app.ActivityManager.MemoryInfo().also { activity.getMemoryInfo(it) }.availMem shr 20
-    private fun partMb(graph: String) = ModelStore.file(context, model.pack, "${graph}_${chip}_ctx_qnn.bin").length() shr 20
+    private fun partMb(graph: String) = ModelStore.file(context, model.pack, dataName(graph)).length() shr 20
+    /** The files of [graph] for this processor: the graph itself and its weights. */
+    private fun graphName(graph: String) = if (chip != null) "${graph}_${chip}_ctx.onnx" else "${graph}_${backend.short.lowercase(java.util.Locale.US)}.onnx"
+    private fun dataName(graph: String) = if (chip != null) "${graph}_${chip}_ctx_qnn.bin" else "${graph}.bin"
 
     private fun open(graph: String): OrtSession {
-        val f = ModelStore.file(context, model.pack, "${graph}_${chip}_ctx.onnx")
+        val f = graphFile(graph)
         if (!f.exists()) throw IllegalStateException(tr("חבילת {0} לא הורדה ({1})", tag, f.name))
-        val opts = OrtSession.SessionOptions()
-        opts.addQnn(TripoEngine.qnnOptions(Backend.NPU))
+        val opts = when (backend) {
+            Backend.NPU -> OrtSession.SessionOptions().apply { addQnn(TripoEngine.qnnOptions(Backend.NPU)) }
+            Backend.GPU -> GpuRuntime.options(context)
+            Backend.CPU -> GpuRuntime.cpuOptions()
+        }
         val t0 = System.nanoTime()
         return env.createSession(f.absolutePath, opts).also {
-            CrashLog.log("${tag}: opened ${graph} in %.1fs".format((System.nanoTime() - t0) / 1e9))
+            CrashLog.log("${tag}: opened ${graph} on the ${backend.short} in %.1fs".format((System.nanoTime() - t0) / 1e9))
         }
     }
 
-    private fun graphFile(graph: String) = ModelStore.file(context, model.pack, "${graph}_${chip}_ctx.onnx")
+    private fun graphFile(graph: String) = ModelStore.file(context, model.pack, graphName(graph))
 
     /** The models that run [fileName]: this one, and for a shared file (hn_dino*) the packs that share it. */
     private fun usersOf(fileName: String): Set<String> = setOf(model.id) +
@@ -233,7 +242,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
      * Hunyuan and Turbo run the same hn_dino files, so they share an entry when their inputs match.
      */
     fun encoderCacheKey(input: FloatArray): String =
-        EncoderCacheKey.of("dino", dinoGraphs.flatMap { listOf(graphFile(it), ModelStore.file(context, model.pack, "${it}_${chip}_ctx_qnn.bin")) }
+        EncoderCacheKey.of("dino", dinoGraphs.flatMap { listOf(graphFile(it), ModelStore.file(context, model.pack, dataName(it))) }
             .map(EncoderCacheKey::fingerprint), input, longArrayOf(1, 3, config.crop.toLong(), config.crop.toLong()))
 
     /** Opens the first DINO graph ahead into the pool (create screen), unless [cut] is cached or RAM is short. */
@@ -269,7 +278,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         var failed: String? = null
         try {
             for (g in graphs) {
-                val size = ModelStore.file(context, model.pack, "${g}_${chip}_ctx_qnn.bin").length() shr 20
+                val size = ModelStore.file(context, model.pack, dataName(g)).length() shr 20
                 if (freeMb() - size < MIN_FREE_MB) { line("${g} (${size} MB): not tried, only ${freeMb()} MB RAM free"); break }
                 val r = runCatching { open(g) }
                 r.onSuccess { open += it; line("${g} (${size} MB): OK, ${open.size} open, free ${freeMb()} MB") }
@@ -381,6 +390,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
     fun generate(cut: Bitmap, steps: Int, seed: Long, smoothIterations: Int, guidanceInterval: Boolean = false, texture: Boolean = true, progress: (Stage, Float) -> Unit,
                  cancelled: () -> Boolean, maxTriangles: Int = MAX_TRIANGLES, maxTexture: Int = 3072): TripoEngine.Output {
         val c = config
+        stopped = cancelled
         val timings = LinkedHashMap<Stage, Double>()
         fun <T> timed(stage: Stage, block: () -> T): T {
             if (cancelled()) throw CancellationException()
@@ -400,6 +410,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
             key?.let { EncoderCache.get(context, it, tag) }?.let { hit -> progress(Stage.ENCODE, 1f); return@timed hit.data }
             var shape = longArrayOf(1, 3, c.crop.toLong(), c.crop.toLong())
             for ((k, name) in dinoGraphs.withIndex()) {
+                if (cancelled()) throw CancellationException()
                 val lease = lease(name)
                 val t1 = System.nanoTime()
                 lease.useSession { s ->
@@ -424,6 +435,8 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         }
 
         CrashLog.log("${tag} cond ${stats(cond)}; latents ${stats(latents)}")
+        if (backend == Backend.GPU && latents.any { it.isNaN() || it.isInfinite() })
+            throw IllegalStateException(tr("ה-GPU בטלפון הזה מחשב את המודל לא נכון"))
         val res = COARSE shl LEVELS
         val field = timed(Stage.FIELD) { field(latents, progress, cancelled) }
         CrashLog.log("${tag} field ${stats(field)}, inside ${"%.1f".format(field.count { it > 0 } * 100.0 / field.size)}%")
@@ -551,7 +564,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                 } catch (e: Throwable) {
                     if (open == 0) throw e
                     budget = open
-                    CrashLog.log("${tag}: NPU full with ${open} parts loaded, keeping ${budget - 1}")
+                    CrashLog.log("${tag}: ${backend.short} full with ${open} parts loaded, keeping ${budget - 1}")
                     for (j in cached.indices.reversed()) if (cached[j] != null && cached.count { it != null } > budget - 1) {
                         cached[j]!!.discard(); cached[j] = null
                     }
@@ -565,6 +578,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                     for (i in 0 until calls) {
                         if (cancelled()) throw CancellationException()
                         val t0 = System.nanoTime()
+                        onPart = { p -> progress(Stage.DENOISE, (i + p) / calls) }
                         // Outside the interval only the image branch runs (no guidance on this step).
                         // Embedded guidance (gemb): one call per step, never a second branch.
                         val guided = !c.embeddedGuidance && (!guidanceInterval || sig[i] in c.guidanceInterval.first..c.guidanceInterval.second)
@@ -600,6 +614,10 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         return lat
     }
 
+    /** Between the parts of a step (seconds each on the CPU): the user's cancel, and the progress within the step. */
+    private var stopped: () -> Boolean = { false }
+    private var onPart: (Float) -> Unit = {}
+
     /** One DiT evaluation per condition, part by part; each part runs all conditions while loaded. */
     private fun runDitSingle(session: (Int) -> Pair<OrtSession, Boolean>, latT: OnnxTensor, tembT: OnnxTensor,
                              conds: List<OnnxTensor>, extra: Map<String, OnnxTensor> = emptyMap()): List<FloatArray> {
@@ -609,6 +627,8 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
         val out = arrayOfNulls<FloatArray>(conds.size)
         try {
             for (i in 0 until nParts) {
+                if (stopped()) throw CancellationException()
+                onPart(i.toFloat() / nParts)
                 val (sess, temporary) = session(i)
                 try {
                     val (inputs, outputs) = config.parts[i]
@@ -746,7 +766,7 @@ class SgEngine(private val context: Context, val model: Generator = Generator.TR
                     total = SG_POINTS_ESTIMATE
                     val stats = FieldSampler.sample(field, g, params) { idx, count -> query(res, idx, count, field) }
                     CrashLog.log("${tag} field: ${stats} (%.1f%% of the grid's ${field.size}, budget ${params.budget}), ".format(100.0 * stats.points / field.size) +
-                        "${chunks} chunks: NPU %.1fs, embedding %.1fs (waited %.1fs)".format(runNs / 1e9, embedNs / 1e9, waitNs / 1e9))
+                        "${chunks} chunks: ${backend.short} %.1fs, embedding %.1fs (waited %.1fs)".format(runNs / 1e9, embedNs / 1e9, waitNs / 1e9))
                     // Outer layer counts as outside, so the surface is always closed.
                     for (i in 0 until g) for (j in 0 until g) for (k in 0 until g)
                         if (i == 0 || j == 0 || k == 0 || i == g - 1 || j == g - 1 || k == g - 1) {

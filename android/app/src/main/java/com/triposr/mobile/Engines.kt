@@ -132,7 +132,7 @@ class TriplaneModel(private val ctx: Context, override val model: Generator, pri
     }
 }
 
-/** TripoSG and models built the same way (Hunyuan3D-2mini), on the NPU. Its graphs stay open between runs while RAM allows (NpuPool). */
+/** TripoSG and models built the same way (Hunyuan3D-2mini), on the NPU; Turbo also on the GPU or the CPU (TurboProcessor). Its graphs stay open between runs while RAM allows (NpuPool). */
 class DiffusionModel(private val ctx: Context, override val model: Generator) : ModelEngine {
     override suspend fun load(job: EngineJob) {
         // TripoSG is only offered once installed (Settings.generator); the others say what is missing.
@@ -140,12 +140,34 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
     }
 
     override fun generate(job: EngineJob, input: Preview): EngineResult {
+        if (model != Generator.HUNYUAN_TURBO) return generate(job, input, Backend.NPU)
+        val chain = ProcessorRules.chain(TurboProcessor.choice, TurboProcessor.current)
+        for ((k, b) in chain.withIndex()) {
+            try {
+                // A crash inside a GPU driver kills the app: written down first, so the next launch skips the GPU.
+                if (b != Backend.NPU) job.onAttempt(b)
+                if (b == Backend.GPU) GpuRuntime.check(ctx)
+                return generate(job, input, b)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (k == chain.lastIndex) throw e
+                CrashLog.error("${model.label} on the ${b.short}, trying ${chain[k + 1].short}", e)
+                GpuRuntime.fail(ctx)
+                NpuPool.closeAll("${b.short} failed")
+                TurboProcessor.refresh(ctx)
+            }
+        }
+        throw IllegalStateException("no processor")
+    }
+
+    private fun generate(job: EngineJob, input: Preview, backend: Backend): EngineResult {
         val cut = input.cut ?: throw IllegalStateException("no cut-out")
         val tripoSG = model == Generator.TRIPOSG
         // The device profile's limits (lab app); TripoSG keeps SgEngine's defaults.
         val plan = model.plan(ctx)
         plan?.let { CrashLog.log("Profile ${model.id}: max triangles ${it.maxTriangles}, texture ≤${it.textureMax}, kept DiT parts ~${it.keptParts}, lowered ${it.lowered}") }
-        return SgEngine(ctx, model).use { sg ->
+        return SgEngine(ctx, model, backend).use { sg ->
             val turbo = model == Generator.HUNYUAN_TURBO
             val steps = when {
                 tripoSG -> Settings.sgSteps(ctx)
@@ -165,7 +187,7 @@ class DiffusionModel(private val ctx: Context, override val model: Generator) : 
                 else tr("{0} · {1} צעדים", model.label, steps) +
                     (if (turbo && sg.guidance != sg.config.guidance) tr(" · חדות {0}", "%.1f".format(Locale.US, sg.guidance)) else "") +
                     (if (seed != 0L) tr(" · וריאציה {0}", seed) else "")
-            EngineResult(out.mesh, out.timings, Backend.NPU, quality)
+            EngineResult(out.mesh, out.timings, backend, quality)
         }
     }
 }
@@ -179,6 +201,13 @@ object Engines {
         g.family == Family.TRIPLANE -> TriplaneModel(ctx, g)
         else -> DiffusionModel(ctx, g)
     }
+
+    /** Where a diffusion model runs: the NPU; Turbo where [TurboProcessor] says. */
+    fun backendOf(g: Generator): Backend = if (g == Generator.HUNYUAN_TURBO) TurboProcessor.current else Backend.NPU
+
+    /** The processor to show before a run has started. */
+    fun expected(ctx: Context, g: Generator, choice: Backend?): Backend =
+        if (g.family == Family.DIFFUSION || BuildConfig.LAB) backendOf(g) else choice ?: Capabilities.best(ctx)
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("engine_runs", Context.MODE_PRIVATE)
 
@@ -195,6 +224,8 @@ object Engines {
         CrashLog.log("ENGINE RUN ${line}")
         val old = prefs(ctx).getString("runs", "").orEmpty().lines().filter { it.isNotBlank() }
         prefs(ctx).edit().putString("runs", (old + line).takeLast(RUNS).joinToString("\n")).apply()
+        // Automatic goes by which of the GPU and the CPU was really faster here.
+        if (g == Generator.HUNYUAN_TURBO && backend != Backend.NPU) runCatching { TurboProcessor.refresh(ctx) }
         return line
     }
 
@@ -214,7 +245,9 @@ object Engines {
             }
             Family.DIFFUSION -> {
                 val cut = input.cut ?: return
-                SgEngine(ctx, g).use { it.preload(cut, running) }
+                // The GPU is checked, with the crash guard on, when a run starts: never opened ahead of that.
+                if (backendOf(g) == Backend.GPU && GpuRuntime.verdict(ctx) != true) return
+                SgEngine(ctx, g, backendOf(g)).use { it.preload(cut, running) }
             }
         }
     }

@@ -135,6 +135,8 @@ class ModelSpec(
     val steps: Int = 0,
     /** DiT part sizes (MB) in the sm8750 release, for the "parts kept loaded" estimate. */
     val ditMb: List<Int> = emptyList(),
+    /** Also has a pack that runs on any phone's GPU or CPU, so no NPU pack is no reason to refuse it. */
+    val portable: Boolean = false,
 )
 
 object ModelSpecs {
@@ -151,7 +153,7 @@ object ModelSpecs {
      * (200/195/181/183 MB) run 5 times with the guidance embedded (one call per step), VAE kv 389 MB + query 6 MB.
      */
     val HUNYUAN_TURBO = ModelSpec("hunyuan_turbo", "Hunyuan3D-2mini Turbo", true, 568, HUNYUAN_MINI.backends,
-        steps = 5, ditMb = listOf(200, 195, 181, 183))
+        steps = 5, ditMb = listOf(200, 195, 181, 183), portable = true)
     /** DiT part sizes (MB) of hunyuan-mini-v1, for the "parts kept loaded" estimate. */
     val HUNYUAN_DIT_MB = listOf(199, 194, 180, 183)
     /** default_steps of hn_config.json: the run always uses the pack's own value. */
@@ -330,20 +332,29 @@ class DeviceProfile(
         else listOf(info.socManufacturer, info.socModel).filter { it.isNotBlank() && !it.equals("unknown", true) }
             .joinToString(" ").ifBlank { info.hardware.ifBlank { "?" } }
 
+    /** Too little RAM or Java heap for [spec], with the reason; nulls when both are enough. */
+    private fun memoryBlock(spec: ModelSpec, heapNeed: Long): Pair<Block?, String?> = when {
+        info.lowRamDevice || info.totalRamMb < Limits.MIN_TOTAL_RAM_MB -> Block.LOW_RAM to tr("בטלפון יש {0} GB זיכרון (RAM), ו-{1} צריך טלפון עם לפחות 6 GB.", ramClassGb, spec.label)
+        info.heapMaxMb < heapNeed -> Block.SMALL_HEAP to tr("הטלפון נותן לאפליקציה {0} MB זיכרון, ו-{1} צריך לפחות {2} MB.", info.heapMaxMb, spec.label, heapNeed)
+        else -> null to null
+    }
+
     /** The settings for [spec] on this phone, with [availRamMb] free now (defaults to what [info] read). */
     fun plan(spec: ModelSpec, availRamMb: Long = info.availRamMb): ModelPlan {
         val packChips = packs[spec.id].orEmpty().mapNotNull { SocTable.byChip(it) }.sortedByDescending { it.hexagon }
         val packNames = packChips.joinToString(", ") { s -> s.name + (s.example?.let { tr(" (למשל {0})", it) } ?: "") }
         val heapNeed = Limits.BASELINE_HEAP_MB + (if (spec.diffusion) Limits.HUNYUAN_FIELD_HEAP_MB else Limits.SF3D_OFFER_HEAP_MB) + Limits.HEAP_MARGIN_MB
         val (block, reason) = when {
+            // A portable model goes straight to the memory checks when this chip has no NPU pack.
+            spec.portable && packChip(spec.id) == null -> memoryBlock(spec, heapNeed)
             !snapdragon -> Block.NO_NPU to tr("{0} רץ רק על המעבד העצבי (NPU) של Snapdragon. בטלפון הזה יש {1}, ולכן אי אפשר להריץ אותו כאן.", spec.label, socLabel)
             soc == null -> Block.UNKNOWN_CHIP to tr("השבב של הטלפון ({0}) עוד לא מוכר לאפליקציה, ולכן אין לו גרסה של {1} למעבד העצבי. כרגע יש גרסה ל-{2}.", socLabel, spec.label, packNames)
             !npuUsable -> Block.OLD_NPU to tr("המעבד העצבי ב-{0} ישן מדי (Hexagon V{1}). {2} צריך Hexagon V{3} ומעלה.", soc.name, soc.hexagon, spec.label, SocTable.MIN_HEXAGON)
             packChip(spec.id) == null -> Block.NO_PACK to tr("עוד אין גרסה של {0} למעבד העצבי של {1}. כרגע יש גרסה ל-{2}.", spec.label, soc.name, packNames)
-            info.lowRamDevice || info.totalRamMb < Limits.MIN_TOTAL_RAM_MB -> Block.LOW_RAM to tr("בטלפון יש {0} GB זיכרון (RAM), ו-{1} צריך טלפון עם לפחות 6 GB.", ramClassGb, spec.label)
-            info.heapMaxMb < heapNeed -> Block.SMALL_HEAP to tr("הטלפון נותן לאפליקציה {0} MB זיכרון, ו-{1} צריך לפחות {2} MB.", info.heapMaxMb, spec.label, heapNeed)
-            else -> null to null
+            else -> memoryBlock(spec, heapNeed)
         }
+        // Without an NPU pack the portable model's steps run on the GPU or the CPU (TurboProcessor).
+        val backends = if (spec.portable && packChip(spec.id) == null) spec.backends.map { (s, b) -> s to (if (b == "NPU") "GPU/CPU" else b) } else spec.backends
         val lowered = ArrayList<String>()
         val maxTri = Limits.maxTriangles(info.heapMaxMb)
         if (maxTri < Limits.REF_MAX_TRIANGLES) lowered += "max triangles ${maxTri} (heap ${info.heapMaxMb} MB < ${Limits.REF_HEAP_MB})"
@@ -361,7 +372,7 @@ class DeviceProfile(
             // TriplaneModel: one decoder pass per texel, 2048² on the NPU (1024² only on the CPU, never used here).
             texture = 2048
         }
-        return ModelPlan(spec.id, block == null, block, reason, spec.backends, grids, texture,
+        return ModelPlan(spec.id, block == null, block, reason, backends, grids, texture,
             spec.steps, maxTri,
             Limits.startRamMb(spec.largestGraphMb), Limits.STORAGE_MB,
             background = "u2netp (CPU), ISNet (CPU) when installed and on",

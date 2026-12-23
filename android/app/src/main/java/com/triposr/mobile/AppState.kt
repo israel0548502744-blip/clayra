@@ -236,10 +236,12 @@ object AppState {
             CrashLog.log("Previous run died while using ${name}")
             if (crashed != Backend.CPU) {
                 if (Settings.backendChoice(app) == crashed) Settings.setBackendChoice(app, null)
+                TurboProcessor.afterCrash(app, crashed)
                 notice = tr("בהפעלה הקודמת האפליקציה נסגרה בזמן עבודה על {0}. ", crashed.label) +
                     tr("מעכשיו המצב האוטומטי ידלג עליו. אפשר לאפס בהגדרות, ודוח הקריסה זמין להעתקה.")
             }
         }
+        TurboProcessor.init(app)
         scope.launch { reloadProjects(); drawMissingRenders() }
         scope.launch(Dispatchers.IO) { Health.runStartupChecks(app) }
     }
@@ -421,8 +423,8 @@ object AppState {
             }
         }
         cancelRequested = false
-        // The lab app's models run on the NPU; the processor test (TripoSR's graphs) never runs there, so its guess would say CPU.
-        job = JobState(backend = if (generator.npuOnly || BuildConfig.LAB) Backend.NPU else choice ?: Capabilities.best(app),
+        // The lab app's models run on the NPU (Turbo where TurboProcessor says); the processor test (TripoSR's graphs) never runs there, so its guess would say CPU.
+        job = JobState(backend = Engines.expected(app, generator, choice),
             status = tr("מתחיל..."), plan = generator.stages, note = note, model = generator.label)
         navigate(Screen.Processing)
         ProcessingService.start(app)
@@ -936,7 +938,7 @@ object AppState {
         checkStart(plan[0].generator, requested).error?.let { return it }
         cancelRequested = false
         val first = plan[0].generator
-        job = JobState(backend = if (first.npuOnly || BuildConfig.LAB) Backend.NPU else choice ?: Capabilities.best(app),
+        job = JobState(backend = Engines.expected(app, first, choice),
             status = tr("מתחיל..."), plan = first.stages, model = first.label, batch = Batch(0, plan.size, Variants.progressLine(plan, 0)))
         navigate(Screen.Processing)
         ProcessingService.start(app)

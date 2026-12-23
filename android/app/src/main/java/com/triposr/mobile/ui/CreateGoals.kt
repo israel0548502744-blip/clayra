@@ -120,7 +120,7 @@ fun GoalCards(options: List<GoalOption>, selected: Goal?, enabled: Boolean, onSe
 /** The small line under the goals: which model runs, and where. */
 @Composable
 fun RunsOnLine(model: Generator, steps: Int?) {
-    Text(tr("רץ על: {0}", model.label) + (steps?.let { tr(" · {0} צעדים", it) } ?: "") + " · NPU",
+    Text(tr("רץ על: {0}", model.label) + (steps?.let { tr(" · {0} צעדים", it) } ?: "") + " · ${Engines.backendOf(model).short}",
         color = C.Faint, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp))
 }
 

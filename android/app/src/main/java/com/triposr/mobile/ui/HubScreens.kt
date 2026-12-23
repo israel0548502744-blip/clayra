@@ -231,8 +231,8 @@ fun ModelsScreen() {
     val sg = rememberModelStatus(ModelStore.TRIPOSG)
     var confirmDelete by remember { mutableStateOf(false) }
     var crashTick by remember { mutableIntStateOf(0) }
-    val packs = (if (com.triposr.mobile.BuildConfig.LAB) listOf(ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.SF3D, ModelStore.SPAR3D)
-        else listOf(ModelStore.MAIN, ModelStore.NPU, ModelStore.TRIPOSG, ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.SF3D, ModelStore.SPAR3D)) + Extras.all.map { it.pack }
+    val packs = (if (com.triposr.mobile.BuildConfig.LAB) listOf(ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.HUNYUAN_TURBO_ANY, ModelStore.SF3D, ModelStore.SPAR3D)
+        else listOf(ModelStore.MAIN, ModelStore.NPU, ModelStore.TRIPOSG, ModelStore.HUNYUAN_MINI, ModelStore.HUNYUAN_TURBO, ModelStore.HUNYUAN_TURBO_ANY, ModelStore.SF3D, ModelStore.SPAR3D)) + Extras.all.map { it.pack }
     val usedMb = remember(status, npu, sg) { packs.sumOf { runCatching { ModelStore.sizeOnDisk(ctx, it) }.getOrDefault(0L) } shr 20 }
 
     Column(Modifier.fillMaxSize()) {
@@ -294,6 +294,7 @@ fun ModelsScreen() {
                 if (!lab) SoftButton(if (ProbeUi.running) tr("בודק…") else tr("בדוק שוב את המעבדים"), Modifier.fillMaxWidth(), Icons.Rounded.Bolt,
                     enabled = !ProbeUi.running && status is ModelStore.Status.Ready) {
                     Backend.entries.forEach { AppState.clearCrashed(it) }
+                    com.triposr.mobile.GpuRuntime.forget(ctx); com.triposr.mobile.TurboProcessor.refresh(ctx)
                     crashTick++
                     startProbe(ctx)
                 }

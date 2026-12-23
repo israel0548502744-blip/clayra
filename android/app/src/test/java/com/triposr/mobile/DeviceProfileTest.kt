@@ -115,7 +115,7 @@ class DeviceProfileTest {
     }
 
     @Test fun phonesWithoutASnapdragonNpu() {
-        for (p in listOf(s24Exynos, pixel8, dimensity, a54, fourGb)) for (spec in ModelSpecs.LAB) {
+        for (p in listOf(s24Exynos, pixel8, dimensity, a54, fourGb)) for (spec in ModelSpecs.LAB.filterNot { it.portable }) {
             val plan = p.plan(spec)
             assertEquals(p.info.model, Block.NO_NPU, plan.block)
             assertTrue(plan.reason!!, plan.reason!!.contains("Snapdragon") && plan.reason!!.contains(p.info.socModel))
@@ -126,6 +126,19 @@ class DeviceProfileTest {
         assertEquals("Snapdragon lahaina", android11.socLabel)
         assertEquals(Block.UNKNOWN_CHIP, android11.plan(hn).block)
         assertEquals(Block.OLD_NPU, phone("x", "QTI", "SM8450", "qcom", "taro", 7_350).plan(sf).block)
+    }
+
+    @Test fun turboRunsOnTheGpuOrCpuWithoutAnNpuPack() {
+        val t = ModelSpecs.HUNYUAN_TURBO
+        for (p in listOf(s24Exynos, pixel8, dimensity, a54, android11, phone("x", "QTI", "SM8450", "qcom", "taro", 7_350))) {
+            val plan = p.plan(t)
+            assertTrue("${p.info.model}: ${plan.reason}", plan.offered); assertNull(p.packChip("hunyuan_turbo"))
+            assertEquals("GPU/CPU", plan.backends.toMap()["ENCODE"]); assertEquals("CPU", plan.backends.toMap()["SURFACE"])
+        }
+        // The memory it needs is the same everywhere; regular Hunyuan still has only NPU graphs.
+        assertEquals(Block.LOW_RAM, fourGb.plan(t).block)
+        assertEquals("NPU", s25Ultra.plan(t).backends.toMap()["ENCODE"])
+        assertEquals(listOf("hunyuan_turbo"), ModelSpecs.LAB.filter { it.portable }.map { it.id })
     }
 
     @Test fun memoryRules() {

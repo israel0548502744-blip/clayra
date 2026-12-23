@@ -124,8 +124,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun rememberModelStatus(pack: com.triposr.mobile.Pack = ModelStore.MAIN): ModelStore.Status {
     val ctx = LocalContext.current
-    var status by remember { mutableStateOf(runCatching { ModelStore.status(ctx, pack) }.getOrDefault(ModelStore.Status.Missing)) }
-    LaunchedEffect(Unit) {
+    // Per pack: Turbo's changes with the chosen processor.
+    var status by remember(pack) { mutableStateOf(runCatching { ModelStore.status(ctx, pack) }.getOrDefault(ModelStore.Status.Missing)) }
+    LaunchedEffect(pack) {
         while (true) {
             status = runCatching { ModelStore.status(ctx, pack) }.getOrDefault(ModelStore.Status.Missing)
             delay(if (status is ModelStore.Status.Downloading) 600 else 2000)
@@ -472,7 +473,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
     var generator by remember { mutableStateOf(Settings.generator(ctx)) }
     var startError by remember { mutableStateOf<String?>(null) }
     // By goal first (fast / for printing / most accurate, CreateGoals.kt); the model and its settings under "advanced".
-    val goals = remember { goalOptions(ctx) }
+    val goals = remember(com.triposr.mobile.TurboProcessor.current) { goalOptions(ctx) }
     var goal by remember { mutableStateOf(com.triposr.mobile.Goals.current(ctx)) }
     var advanced by remember { mutableStateOf(goal == null) }
     fun pickGoal(o: GoalOption) {
@@ -494,7 +495,7 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
     val image = AppState.input
     val preview = AppState.preview?.takeIf { it.source === image }
     // Picture and model chosen: the model's first graph opens ahead (closed again if the screen is left unused).
-    LaunchedEffect(preview, generator) { AppState.preload(generator) }
+    LaunchedEffect(preview, generator, com.triposr.mobile.TurboProcessor.current) { AppState.preload(generator) }
     DisposableEffect(Unit) { onDispose { AppState.cancelPreload() } }
     // Models other than TripoSR are only offered once installed (Settings.generator).
     val modelReady = if (BuildConfig.LAB) generator.ready(ctx) else status is ModelStore.Status.Ready || generator != Generator.TRIPOSR
@@ -640,7 +641,8 @@ fun CreateScreen(onGallery: () -> Unit, onCamera: () -> Unit, onFiles: () -> Uni
         }
         Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
             val why = startError ?: blocked ?: if (!modelReady) {
-                if (BuildConfig.LAB) tr("קודם צריך להוריד את {0} (עוד › מודלים ומעבדים)", generator.label) else tr("קודם צריך להוריד את המודל (במסך הבית)")
+                if (generator == Generator.HUNYUAN_TURBO && com.triposr.mobile.TurboProcessor.current != Backend.NPU) tr("קודם צריך להוריד את החבילה של {0} ל-GPU ול-CPU (עוד › מודלים ומעבדים)", generator.label)
+                else if (BuildConfig.LAB) tr("קודם צריך להוריד את {0} (עוד › מודלים ומעבדים)", generator.label) else tr("קודם צריך להוריד את המודל (במסך הבית)")
             } else null
             if (why != null) {
                 Text(why, color = if (startError != null) C.Red else C.Amber, fontSize = 13.sp,
@@ -713,6 +715,8 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator, goalSteps: 
                         tr("מדלג על חישוב ההשוואה בחלק מהצעדים: כ-15% מהר יותר, הצורה כמעט זהה (98–99%)."),
                         smartGuidance) { smartGuidance = it; Settings.setSgGuidanceInterval(ctx, it) }
                 } else if (generator == Generator.HUNYUAN_TURBO) {
+                    TurboProcessorPicker()
+                    Spacer(Modifier.height(6.dp))
                     // Measured Dec 20 (hn_turbo_compare.py on the PC, timings from the S25 Ultra's log).
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         for ((n, label) in listOf(Settings.DRAFT_TURBO_STEPS to tr("טיוטה מהירה"), 5 to tr("רגיל"), 10 to tr("גבוהה"), 20 to tr("מקסימלית"))) {
@@ -728,7 +732,7 @@ private fun AdvancedOptions(smoothOn: Boolean, generator: Generator, goalSteps: 
                         color = C.Text, fontSize = 14.sp)
                     Slider(turboSteps, { turboSteps = it.roundToInt().toFloat() }, valueRange = Settings.DRAFT_TURBO_STEPS.toFloat()..20f,
                         onValueChangeFinished = { Settings.setTurboSteps(ctx, turboSteps.roundToInt()); onCustom() }, colors = sliderColors())
-                    Text(tr("כל צעד נוסף מוסיף כחצי שנייה. הצורה נקייה מעט יותר, והשיפור קטן מעבר ל-10 צעדים."), color = C.Sub, fontSize = 12.sp)
+                    Text((if (com.triposr.mobile.TurboProcessor.current == Backend.NPU) tr("כל צעד נוסף מוסיף כחצי שנייה.") else tr("כל צעד נוסף מאריך את היצירה.")) + " " + tr("הצורה נקייה מעט יותר, והשיפור קטן מעבר ל-10 צעדים."), color = C.Sub, fontSize = 12.sp)
                     if (turboSteps.roundToInt() <= Settings.DRAFT_TURBO_STEPS) Text(tr("טיוטה מהירה: 3 צעדים, טוב לחפצים פשוטים ולבדיקה מהירה. בצורות מורכבות הפרטים גסים יותר."),
                         color = C.Amber, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))

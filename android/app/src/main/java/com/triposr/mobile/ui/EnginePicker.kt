@@ -27,11 +27,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.triposr.mobile.AppState
+import com.triposr.mobile.Backend
+import com.triposr.mobile.TurboProcessor
 import com.triposr.mobile.CrashLog
 import com.triposr.mobile.Family
 import com.triposr.mobile.Generator
@@ -81,7 +86,8 @@ private fun EngineRow(g: Generator, selected: Boolean, onSelect: () -> Unit) {
     var lookFailed by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val blocked = remember { if (BuildConfig.LAB) g.unavailableReason(ctx) else null }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(g.pack) {
+        size = null; looked = false; lookFailed = false; err = null
         runCatching { ModelStore.availableSize(g.pack) }
             // No release at all (404) means nothing is published yet, not a connection problem.
             .onSuccess { size = it }.onFailure { lookFailed = "GitHub API 404" !in (it.message ?: "") }
@@ -111,6 +117,7 @@ private fun EngineRow(g: Generator, selected: Boolean, onSelect: () -> Unit) {
             ModelStore.Status.Missing -> size?.let { tr("לא מותקן · {0}", sizeText(it)) }
                 ?: if (lookFailed) tr("לא מותקן · אין חיבור לבדוק את הגודל") else tr("לא מותקן")
         }
+        if (g == Generator.HUNYUAN_TURBO && blocked == null) TurboProcessorPicker()
         if (!noWeights) Text(state, color = if (status is ModelStore.Status.Failed) C.Red else C.Faint, fontSize = 12.sp)
         if (noWeights) Notice(tr("עוד לא השגנו את המשקלים של המודל הזה לטלפון הזה."))
         else if (blocked != null && !ready) Notice(blocked)
@@ -145,6 +152,41 @@ private fun EngineRow(g: Generator, selected: Boolean, onSelect: () -> Unit) {
         }
         err?.let { Text(it, color = C.Red, fontSize = 12.sp) }
         Text(tr("רישיון: {0}", g.license), color = C.Faint, fontSize = 11.sp)
+    }
+}
+
+/**
+ * Where Turbo runs: automatic, or one processor by name, so the same picture can be tried on each. The NPU
+ * and the GPU + CPU have separate packs; the tile around it shows the state of the chosen one's.
+ */
+@Composable
+fun TurboProcessorPicker() {
+    val ctx = LocalContext.current
+    val running = AppState.isRunning
+    val choice = TurboProcessor.choice
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(tr("על איזה מעבד לרוץ"), color = C.Text, fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (b in listOf(null, Backend.NPU, Backend.GPU, Backend.CPU)) {
+                val can = when (b) { Backend.NPU -> TurboProcessor.hasNpu; Backend.GPU -> TurboProcessor.hasGpu; else -> true }
+                val on = choice == b
+                Text(b?.short ?: tr("אוטומטי"), color = if (on) Color.White else if (can) C.Sub else C.Faint.copy(alpha = 0.5f), fontSize = 13.sp,
+                    maxLines = 1, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(50)).background(if (on) C.Violet else C.veil(0x14))
+                        .testTag("turbo_on_${b?.short ?: "AUTO"}")
+                        .pressable(can && !running) { TurboProcessor.choose(ctx, b) }
+                        .padding(horizontal = 6.dp, vertical = 9.dp))
+            }
+        }
+        val now = TurboProcessor.current
+        Text(when {
+            choice == null -> tr("אוטומטי בחר בטלפון הזה: {0}.", now.short)
+            now == Backend.NPU -> tr("ה-NPU הוא המהיר ביותר.")
+            now == Backend.GPU -> tr("ה-GPU רץ בכל טלפון עם Vulkan 1.1.")
+            else -> tr("ה-CPU רץ בכל טלפון, והוא האיטי ביותר.")
+        } + (if (!TurboProcessor.hasNpu) " " + tr("למעבד של הטלפון הזה אין גרסת NPU.") else "") +
+            (if (now != Backend.NPU) " " + tr("GPU ו-CPU משתמשים באותה חבילה להורדה.") else ""),
+            color = C.Sub, fontSize = 12.sp)
     }
 }
 
